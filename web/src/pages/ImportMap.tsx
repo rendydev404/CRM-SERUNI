@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
+import { ChevronDown } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/api/client'
@@ -13,13 +14,16 @@ import { angka, CHANNEL, channelColor, rp, tgl } from '@/lib/format'
 import { importMapRoute } from '@/router'
 import { Button, Card, Chip, cx, Empty, ErrorBox, Field, optionsOf, Select, Skeleton } from '@/ui'
 
-const COLUMNS: [keyof Mapping, string][] = [
-  ['phone', 'Nomor HP'],
+/** Empat kolom yang dipakai untuk pesan WhatsApp, sama dengan petunjuk di halaman Impor. */
+const MAIN: [keyof Mapping, string][] = [
   ['name', 'Nama customer'],
+  ['phone', 'Nomor WhatsApp'],
+  ['product', 'Pesanan'],
+  ['ordered_at', 'Waktu pesan'],
+]
+const MORE: [keyof Mapping, string][] = [
   ['order_no', 'Nomor pesanan'],
-  ['ordered_at', 'Tanggal pesanan'],
   ['status', 'Status pesanan'],
-  ['product', 'Nama produk'],
   ['qty', 'Jumlah barang'],
   ['total', 'Total pesanan'],
   ['city', 'Kota'],
@@ -66,13 +70,27 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
   const skipped = s
     ? ([
         [s.masked, 'nomornya disensor oleh toko (08**…), jadi tidak bisa dihubungi'],
-        [s.no_phone, 'tidak ada nomor HP'],
+        [s.no_phone, 'tidak ada nomor WhatsApp'],
         [s.bad_phone, 'nomornya bukan nomor HP Indonesia'],
         [s.unpaid, 'belum dibayar'],
         [s.bad_date, 'tanggalnya tidak terbaca'],
       ] as const).filter(([n]) => n > 0)
     : []
   const usable = d ? d.customers_new + d.customers_known : 0
+  const column = ([key, label]: [keyof Mapping, string]) => {
+    const col = mapping[key]
+    const sample = col === null ? '' : (info.sample.map((r) => r[col]).find(Boolean) ?? '')
+    return (
+      <div key={key} className="grid gap-x-3 gap-y-1 sm:grid-cols-[9rem_1fr] sm:items-center">
+        <label htmlFor={`k-${key}`} className="text-[13.5px] font-semibold">
+          {label}
+          {key === 'phone' && <span className="text-bad"> wajib</span>}
+        </label>
+        <Select id={`k-${key}`} aria-invalid={key === 'phone' && col === null} value={`${col ?? ''}`} options={[{ value: '', label: 'Tidak ada' }, ...info.header.map((h, i) => ({ value: `${i}`, label: h || `Kolom ${i + 1}` }))]} onChange={(v) => setMapping({ ...mapping, [key]: v === '' ? null : Number(v) })} />
+        {sample && <span className="truncate text-[12.5px] text-muted sm:col-start-2">Contoh: {sample}</span>}
+      </div>
+    )
+  }
   return (
     <>
       <PageTitle title="Periksa data customer sebelum disimpan" note={`${info.file_name}, ${angka(info.rows)} baris. Belum ada yang tersimpan.`} />
@@ -84,27 +102,20 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
                 <Select value={channel} options={optionsOf(CHANNEL, channelColor)} onChange={setChannel} {...x} />
               )}
             </Field>
-            {COLUMNS.map(([key, label]) => {
-              const col = mapping[key]
-              const sample = col === null ? '' : (info.sample.map((r) => r[col]).find(Boolean) ?? '')
-              return (
-                <div key={key} className="grid gap-x-3 gap-y-1 sm:grid-cols-[9rem_1fr] sm:items-center">
-                  <label htmlFor={`k-${key}`} className="text-[13.5px] font-semibold">
-                    {label}
-                    {key === 'phone' && <span className="text-bad"> wajib</span>}
-                  </label>
-                  <Select id={`k-${key}`} aria-invalid={key === 'phone' && col === null} value={`${col ?? ''}`} options={[{ value: '', label: 'Tidak ada' }, ...info.header.map((h, i) => ({ value: `${i}`, label: h || `Kolom ${i + 1}` }))]} onChange={(v) => setMapping({ ...mapping, [key]: v === '' ? null : Number(v) })} />
-                  {sample && <span className="truncate text-[12.5px] text-muted sm:col-start-2">Contoh: {sample}</span>}
-                </div>
-              )
-            })}
+            {MAIN.map(column)}
+            <details className="group border-t pt-3.5">
+              <summary className="flex items-center gap-1.5 text-[13.5px] font-semibold text-brand-ink">
+                <ChevronDown size={16} className="transition-transform group-open:rotate-180" /> Kolom lain, boleh kosong
+              </summary>
+              <div className="mt-3.5 grid gap-3.5">{MORE.map(column)}</div>
+            </details>
           </div>
         </Card>
 
         <div className="grid gap-5">
           {!ready ? (
             <Card>
-              <Empty title="Pilih kolom nomor HP dulu">Tanpa nomor HP, customer tidak bisa dikenali.</Empty>
+              <Empty title="Pilih kolom nomor WhatsApp dulu">Tanpa nomornya, customer tidak bisa dihubungi.</Empty>
             </Card>
           ) : p.isError ? (
             <ErrorBox error={p.error} retry={() => p.refetch()} />
@@ -145,8 +156,13 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
                     <strong>{angka(d.undated)} pesanan tidak punya tanggal.</strong> {mapping.ordered_at === null ? 'Pilih kolom tanggalnya bila ada. ' : ''}Tanpa itu, pesanannya dicatat pada hari ini.
                   </p>
                 )}
+                {d.rows.length > 0 && (mapping.name === null || mapping.product === null) && (
+                  <p className="border-t bg-(--warn-soft) px-4 py-3 text-[13.5px] text-warn sm:px-5">
+                    <strong>Kolom {[mapping.name === null && 'nama customer', mapping.product === null && 'pesanan'].filter(Boolean).join(' dan ')} belum dipilih.</strong> Tanpa itu, pesannya memakai sebutan umum: “Sahabat Seruni” dan “produk Seruni”.
+                  </p>
+                )}
                 {d.rows.length === 0 ? (
-                  <Empty title="Tidak ada yang bisa diimpor">Periksa kolom nomor HP, atau lihat alasannya di atas.</Empty>
+                  <Empty title="Tidak ada yang bisa diimpor">Periksa kolom nomor WhatsApp, atau lihat alasannya di atas.</Empty>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="table">
@@ -154,7 +170,7 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
                         <tr>
                           <th>Customer</th>
                           <th>Pesanan</th>
-                          <th className="r">Total</th>
+                          {mapping.total !== null && <th className="r">Total</th>}
                         </tr>
                       </thead>
                       <tbody>
@@ -168,7 +184,7 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
                               <span className="line-clamp-2 min-w-40">{r.summary || '-'}</span>
                               <span className="block text-[13px] text-muted">{tgl(r.ordered_at)}</span>
                             </td>
-                            <td className="r">{rp(r.total)}</td>
+                            {mapping.total !== null && <td className="r">{rp(r.total)}</td>}
                           </tr>
                         ))}
                       </tbody>

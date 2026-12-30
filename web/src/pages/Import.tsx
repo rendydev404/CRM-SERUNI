@@ -8,6 +8,7 @@ import { useMe } from '@/api/me'
 import type { ErpState } from '@/api/types/ErpState'
 import type { ImportRow } from '@/api/types/ImportRow'
 import { PageTitle } from '@/app/Shell'
+import { ImportGuide } from './ImportGuide'
 import { angka, CHANNEL, channelColor, jam, tglJam } from '@/lib/format'
 import { Button, Card, Chip, Confirm, cx, Empty, ErrorBox, Skeleton } from '@/ui'
 
@@ -26,9 +27,9 @@ export default function Import() {
   const pick = (f?: File | null) => f && !up.isPending && up.mutate(f)
   return (
     <>
-      <PageTitle title="Impor data customer" note="Nama, nomor HP, dan riwayat belanja customer diambil dari berkas pesanan Shopee, TikTok Shop, Lazada, website, atau sheet WhatsApp Retail dan Seller." />
+      <PageTitle title="Impor data customer" note="Khusus untuk menghubungi customer lewat WhatsApp. Isi nama customer, nomor WhatsApp-nya, barang yang dipesan, dan kapan memesannya." />
       <div className="grid gap-5">
-        <Erp />
+        <ImportGuide />
         <div
           data-tour="import"
           onDragOver={(e) => (e.preventDefault(), setOver(true))}
@@ -37,8 +38,8 @@ export default function Import() {
           className={cx('card flex flex-col items-center border-2 border-dashed border-(--field) px-5 py-10 text-center', over && 'border-brand bg-soft')}
         >
           <span className="tile size-14!"><FileSpreadsheet size={26} /></span>
-          <p className="mt-3 text-[16px] font-semibold">Tarik berkas data customer ke sini, atau pilih dari komputer</p>
-          <p className="mt-0.5 text-[13.5px] text-muted">CSV atau XLSX, paling besar 20 MB. Wajib ada kolom nomor HP customer.</p>
+          <p className="mt-3 text-[16px] font-semibold">Sudah diisi? Tarik berkasnya ke sini, atau pilih dari komputer</p>
+          <p className="mt-0.5 text-[13.5px] text-muted">Excel (XLSX) atau CSV, paling besar 20 MB. Hasilnya bisa diperiksa dulu sebelum disimpan.</p>
           <input ref={input} type="file" accept=".csv,.xlsx,.txt" className="sr-only" tabIndex={-1} aria-label="Berkas data customer" onChange={(e) => (pick(e.target.files?.[0]), (e.target.value = ''))} />
           <Button tone="main" busy={up.isPending} className="mt-4 min-h-11 px-5" onClick={() => input.current?.click()}>
             {up.isPending ? 'Membaca berkas…' : 'Pilih berkas'}
@@ -49,6 +50,7 @@ export default function Import() {
             </p>
           )}
         </div>
+        <Erp />
         <div data-tour="import-history">
           <History />
         </div>

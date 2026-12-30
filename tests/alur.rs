@@ -224,6 +224,45 @@ async fn nomor_resmi_dikenali_sendiri(pool: PgPool) {
     assert_eq!(crm::sendwia::find(&u.st.http, &fixed).await.unwrap(), "acc_x");
 }
 
+/// Berkas contoh yang diunduh tim dari halaman Impor.
+#[sqlx::test]
+async fn berkas_contoh_impor(pool: PgPool) {
+    let u = Uji::new(pool, Config::for_test()).await;
+    let blank = std::fs::read("web/public/contoh-customer-whatsapp.xlsx").unwrap();
+    // Belum diisi: customer contoh di lembar Petunjuk tidak terbaca sebagai data.
+    let (s, v) = u.upload("contoh-customer-whatsapp.xlsx", &blank).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+
+    sqlx::query("insert into wa_templates (sendwia_id, name, language, category, body, footer, status, params) values
+        (1, 'terima_kasih_pembeli_seruni', 'id', 'MARKETING', 'Halo {{1}}, makasih sudah beli {{2}}.', '', 'APPROVED', '[\"nama\",\"produk\"]'),
+        (2, 'ajakan_beli_lagi_seruni', 'id', 'MARKETING', 'Halo {{1}}, sudah sebulan ya.', '', 'APPROVED', '[\"nama\"]')").execute(&u.st.db).await.unwrap();
+    crm::rules::assign(&u.st.db).await.unwrap();
+    // Diisi dua baris, lebih sedikit daripada baris di lembar Petunjuk.
+    let day = |n: i64| (crm::period::today() - chrono::Duration::days(n)).format("%d/%m/%Y").to_string();
+    let fill = |rows: &[[&str; 4]]| {
+        let mut book = rust_xlsxwriter::Workbook::new();
+        let guide = book.add_worksheet().set_name("Petunjuk").unwrap();
+        for (r, row) in [["Nama Customer", "Nomor WhatsApp", "Pesanan", "Waktu Pesan"], ["Contoh", "081200000009", "Serum", "28/12/2026"], ["Contoh", "081200000008", "Serum", "28/12/2026"], ["Contoh", "081200000007", "Serum", "28/12/2026"]].iter().enumerate() {
+            guide.write_row(r as u32, 0, *row).unwrap();
+        }
+        let data = book.add_worksheet().set_name("Data customer").unwrap();
+        data.write_row(0, 0, ["Nama Customer", "Nomor WhatsApp", "Pesanan", "Waktu Pesan"]).unwrap();
+        for (r, row) in rows.iter().enumerate() {
+            data.write_row(r as u32 + 1, 0, *row).unwrap();
+        }
+        book.save_to_buffer().unwrap()
+    };
+    let (s, token) = u.upload("contoh-customer-whatsapp.xlsx", &fill(&[["Sari Lestari", "+62 812-0000-0001", "Brightening Serum", &format!("{} 14:30", day(2))], ["Rina Safitri", "081200000003", "Hair Boost Tonic", &day(35)]])).await;
+    assert_eq!(s, StatusCode::OK, "{token}");
+    let info = u.get(&format!("/uploads/{}", token.as_str().unwrap())).await;
+    assert_eq!(info["channel"], "retail");
+    assert_eq!(["name", "phone", "product", "ordered_at"].map(|k| info["mapping"][k].as_i64()), [Some(0), Some(1), Some(2), Some(3)]);
+    let (s, r) = u.call("POST", &format!("/uploads/{}/apply", token.as_str().unwrap()), json!({"channel": info["channel"], "mapping": info["mapping"], "send": true, "consent": true})).await;
+    assert_eq!((s, r["customers_new"].as_i64(), r["messages"].as_i64()), (StatusCode::OK, Some(2), Some(2)), "{r}");
+    let kinds: Vec<(String, String)> = sqlx::query_as("select c.name, w.kind from wa_messages w join customers c on c.id = w.customer_id order by c.name").fetch_all(&u.st.db).await.unwrap();
+    assert_eq!(kinds, [("Rina Safitri".to_string(), "repeat".to_string()), ("Sari Lestari".to_string(), "thanks".to_string())]);
+}
+
 #[sqlx::test]
 async fn login_sesi_dan_hak_akses(pool: PgPool) {
     let u = Uji::new(pool, Config::for_test()).await;

@@ -23,12 +23,12 @@ pub struct Mapping {
 }
 
 // Judul kolom yang dikenal, sudah dinormalkan (huruf kecil dan angka saja), yang paling tepat di depan.
-const PHONE: &[&str] = &["notelepon", "nomortelepon", "phone", "phonenumber", "nohp", "nomorhp", "hp", "telepon", "notelp", "nowa", "nomorwa", "whatsapp", "nowhatsapp", "nomorwhatsapp", "recipientphone", "shippingphone", "customerphone"];
-const NAME: &[&str] = &["namapenerima", "recipient", "recipientname", "penerima", "namapelanggan", "customername", "namapembeli", "namacustomer", "nama", "name", "shippingname", "usernamepembeli", "buyerusername", "namapenggunapembeli"];
+const PHONE: &[&str] = &["notelepon", "nomortelepon", "phone", "phonenumber", "nohp", "nomorhp", "hp", "telepon", "notelp", "nowa", "nomorwa", "whatsapp", "nowhatsapp", "nomorwhatsapp", "nomortelpon", "notelpon", "telpon", "nomortelp", "telp", "wa", "recipientphone", "shippingphone", "customerphone"];
+const NAME: &[&str] = &["namapenerima", "recipient", "recipientname", "penerima", "namapelanggan", "customername", "namapembeli", "namacustomer", "namapemesan", "pemesan", "nama", "name", "shippingname", "usernamepembeli", "buyerusername", "namapenggunapembeli"];
 const ORDER_NO: &[&str] = &["nopesananerp", "nopesanan", "orderid", "idpesanan", "nomorpesanan", "ordersn", "ordernumber", "noorder", "invoice", "nomorinvoice", "noinvoice"];
-const ORDERED_AT: &[&str] = &["waktupesanandibuat", "createdtime", "waktudibuat", "ordercreationtime", "tanggalpesanan", "tanggalorder", "orderdate", "createtime", "tanggalpembayaran", "tanggal", "date"];
+const ORDERED_AT: &[&str] = &["waktupesanandibuat", "createdtime", "waktudibuat", "ordercreationtime", "tanggalpesanan", "tanggalorder", "orderdate", "createtime", "waktupesan", "waktupesanan", "waktuorder", "tanggalpesan", "tglpesanan", "tglpesan", "tglorder", "tanggalbeli", "tanggalpembelian", "tanggaltransaksi", "tanggalpembayaran", "tanggal", "date"];
 const STATUS: &[&str] = &["statuspesanan", "orderstatus", "statusterakhir", "status"];
-const PRODUCT: &[&str] = &["namaproduk", "productname", "itemname", "produk", "product", "namabarang", "barang", "pemesanan"];
+const PRODUCT: &[&str] = &["namaproduk", "productname", "itemname", "produk", "product", "namabarang", "barang", "pemesanan", "produkyangdibeli", "pesanan", "orderan"];
 const SKU: &[&str] = &["nomorreferensisku", "sellersku", "skupenjual", "skureferenceno", "nomorsku", "sku"];
 const QTY: &[&str] = &["jumlah", "quantity", "qty", "jumlahprodukdibeli", "kuantitas"];
 const TOTAL: &[&str] = &["totalpembayaran", "orderamount", "totalpesanan", "jumlahpesanan", "totalpenjualan", "grandtotal", "totalbelanja", "totalharga", "paidprice", "total", "gross", "transaksiorder", "nilaiproduk"];
@@ -94,6 +94,9 @@ pub fn guess_channel(header: &[String], file_name: &str) -> &'static str {
         if file.contains(key) {
             return key;
         }
+    }
+    if file.contains("whatsapp") {
+        return "retail";
     }
     if has("ordersubstatus") || has("buyerusername") && has("skuid") {
         "tiktok"

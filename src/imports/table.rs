@@ -43,6 +43,10 @@ fn read_xlsx(bytes: &[u8]) -> Result<Vec<Vec<String>>, String> {
     // nyasar di kolom paling ujung tidak membuat seluruh kotak kosong di antaranya ikut memakan memori.
     let mut best: Vec<Vec<String>> = vec![];
     for name in book.sheet_names() {
+        // Lembar petunjuk di berkas contoh kita berisi customer contoh, yang tidak boleh ikut terimpor.
+        if name.trim().to_lowercase().starts_with("petunjuk") {
+            continue;
+        }
         let Ok(mut cells) = book.worksheet_cells_reader(&name) else { continue };
         let (mut rows, mut at): (Vec<Vec<String>>, _) = (vec![], None);
         while let Some(c) = cells.next_cell().map_err(|_| bad())? {
