@@ -1,6 +1,6 @@
 //! Uji lewat HTTP terhadap PostgreSQL sungguhan. SendWia diganti server tiruan, jadi tidak ada pesan yang benar-benar keluar.
 use axum::{Json, Router, body::Body, extract::{Path, Query, State}, http::{Request, StatusCode, header}, response::IntoResponse, routing::{get, post}};
-use crm::{app, auth, config::{ChatGercep, Config, SendWia}, state::AppState, wa};
+use crm::{app, auth, config::{Account, ChatGercep, Config, SendWia}, state::AppState, wa};
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -179,11 +179,49 @@ async fn sendwia() -> (SendWia, Seen) {
     let r = Router::new().route("/api/v2/messages", post(messages)).route("/api/v2/templates", get(list).post(create)).route("/api/v2/templates/{id}", get(one).delete(drop))
         .with_state((seen.clone(), Arc::new(Mutex::new(first.as_array().unwrap().clone()))));
     tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
-    (SendWia { base, key: "key-uji".into(), account: "acc_uji".into(), live: true }, seen)
+    (SendWia { base, key: "key-uji".into(), account: Account::new(Some("acc_uji".into())), live: true }, seen)
 }
 async fn with_meta(pool: PgPool) -> (Uji, Seen) {
     let (m, seen) = sendwia().await;
     (Uji::new(pool, Config { wa: Some(m), ..Config::for_test() }).await, seen)
+}
+
+/// API key dipasang lebih dulu, nomor resminya baru dihubungkan belakangan.
+#[sqlx::test]
+async fn nomor_resmi_dikenali_sendiri(pool: PgPool) {
+    let accounts = Arc::new(Mutex::new(json!([{"id": "acc_hp", "gateway": "unofficial", "status": "connected"}])));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let r = Router::new().route("/api/v2/accounts", get(|State(a): State<Arc<Mutex<Value>>>| async move { Json(json!({"data": *a.lock().unwrap()})) })).with_state(accounts.clone());
+    tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+    let sw = SendWia { base, key: "k".into(), account: Account::new(None), live: true };
+    let u = Uji::new(pool, Config { wa: Some(sw.clone()), ..Config::for_test() }).await;
+    let find = || crm::sendwia::find(&u.st.http, &sw);
+    let official = |id: &str, status: &str| json!({"id": id, "gateway": "official", "status": status, "name": "Seruni", "phone_number": "6281200000000"});
+
+    // Nomor tidak resmi dan nomor resmi yang belum selesai disambungkan tidak pernah dipakai mengirim.
+    assert_eq!(find().await.unwrap_err().code, "no_number");
+    accounts.lock().unwrap().as_array_mut().unwrap().push(official("acc_a", "disconnected"));
+    assert_eq!(find().await.unwrap_err().code, "no_number");
+    assert_eq!(u.switch(true).await, StatusCode::BAD_REQUEST);
+    assert!(!wa::tick(&u.st).await.unwrap());
+    assert!(!crm::outbox::sync(&u.st).await.unwrap());
+
+    *accounts.lock().unwrap() = json!([official("acc_a", "connected"), official("acc_b", "connected")]);
+    assert_eq!(find().await.unwrap_err().code, "many_numbers");
+    *accounts.lock().unwrap() = json!([official("acc_a", "connected")]);
+    assert_eq!(find().await.unwrap(), "acc_a");
+    assert_eq!(u.st.cfg.wa.as_ref().unwrap().account.get().as_deref(), Some("acc_a"));
+
+    // Terputus sebentar selagi ada nomor resmi lain: pengirimnya tidak berpindah diam-diam.
+    *accounts.lock().unwrap() = json!([official("acc_a", "disconnected"), official("acc_b", "connected")]);
+    assert_eq!(find().await.unwrap(), "acc_a");
+    // Dihapus lalu diganti nomor baru.
+    *accounts.lock().unwrap() = json!([official("acc_b", "connected")]);
+    assert_eq!(find().await.unwrap(), "acc_b");
+    // Nomor yang ditetapkan di pengaturan server tidak diganti.
+    let fixed = SendWia { account: Account::new(Some("acc_x".into())), ..sw.clone() };
+    assert_eq!(crm::sendwia::find(&u.st.http, &fixed).await.unwrap(), "acc_x");
 }
 
 #[sqlx::test]
@@ -903,7 +941,7 @@ async fn status_tiap_pesan_chat(pool: PgPool) {
     let one = |State(out): State<Seen>, Path(id): Path<String>| async move { Json(json!({"data": out.lock().unwrap().iter().find(|m| m["id"] == id.as_str())})) };
     let r = Router::new().route("/api/v2/messages", get(list)).route("/api/v2/messages/{id}", get(one)).with_state(out.clone());
     tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
-    let u = Uji::new(pool, Config { wa: Some(SendWia { base, key: "k".into(), account: "acc".into(), live: true }), ..Config::for_test() }).await;
+    let u = Uji::new(pool, Config { wa: Some(SendWia { base, key: "k".into(), account: Account::new(Some("acc".into())), live: true }), ..Config::for_test() }).await;
     let db = &u.st.db;
     sqlx::query("insert into chats (phone_key, phone, name, remote_id, last_by, last_at) values ('81200000001', '6281200000001', 'Budi', 1, 'ai', now()), ('81200000002', '6281200000002', 'Ani', 2, 'customer', now())").execute(db).await.unwrap();
     // Dua balasan berdempetan, satu dari HP (tidak dicatat SendWia), satu pesan customer di detik yang sama.

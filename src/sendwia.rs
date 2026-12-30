@@ -58,6 +58,35 @@ pub async fn call(http: &reqwest::Client, sw: &SendWia, method: Method, path: &s
     Err(Rejected { status, text: explain(if status == 401 { "unauthorized" } else { &code }, j["error"]["message"].as_str()), code })
 }
 
+/// Cari nomor resmi (Meta) yang terhubung di akun SendWia ini dan pakai sebagai pengirim. Nomor tidak resmi tidak pernah dipilih.
+/// Nomor yang diisi di pengaturan server tidak diganti.
+pub async fn find(http: &reqwest::Client, sw: &SendWia) -> Result<String, Rejected> {
+    if let (true, Some(id)) = (sw.account.fixed, sw.account.get()) {
+        return Ok(id);
+    }
+    let j = call(http, sw, Method::GET, "/accounts", None, None).await?;
+    let list: Vec<&Value> = j["data"].as_array().into_iter().flatten().filter(|a| a["gateway"] == "official").collect();
+    // Nomor yang sedang dipakai tidak berpindah selama masih terdaftar, walau sedang terputus atau ada nomor resmi lain.
+    let now = sw.account.get().filter(|id| list.is_empty() || list.iter().any(|a| a["id"] == id.as_str()));
+    let ids: Vec<&str> = list.iter().filter(|a| a["status"] == "connected").filter_map(|a| a["id"].as_str()).collect();
+    match (ids.as_slice(), now) {
+        (_, Some(now)) => Ok(now),
+        ([id], None) => {
+            sw.account.set(id);
+            Ok(id.to_string())
+        }
+        ([], None) => Err(Rejected { status: 0, code: "no_number".into(), text: "Nomor WhatsApp resmi belum dihubungkan di SendWia.".into() }),
+        (_, None) => Err(Rejected { status: 0, code: "many_numbers".into(), text: "Ada lebih dari satu nomor resmi di SendWia. Isi SENDWIA_ACCOUNT di server dengan nomor yang dipakai.".into() }),
+    }
+}
+/// Nomor pengirim yang sudah dikenal, atau dicari dulu.
+pub async fn account(http: &reqwest::Client, sw: &SendWia) -> Result<String, Rejected> {
+    match sw.account.get() {
+        Some(id) => Ok(id),
+        None => find(http, sw).await,
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Sent {
     /// Diterima, dengan id pesannya.
@@ -74,7 +103,12 @@ pub enum Sent {
 pub async fn send(http: &reqwest::Client, sw: &SendWia, template: i64, to: &str, vars: &[String], key: &str) -> Sent {
     let parameters: Vec<Value> = vars.iter().map(|v| json!({"type": "text", "text": v})).collect();
     let components = if vars.is_empty() { json!([]) } else { json!([{"type": "body", "parameters": parameters}]) };
-    let body = json!({"from": sw.account, "to": to, "type": "template", "template_id": template, "components": components, "max_charge_idr": MAX_CHARGE});
+    let from = match account(http, sw).await {
+        Ok(id) => id,
+        Err(e) if e.code == "network" => return Sent::Later(e.text),
+        Err(e) => return Sent::Stop(e.text),
+    };
+    let body = json!({"from": from, "to": to, "type": "template", "template_id": template, "components": components, "max_charge_idr": MAX_CHARGE});
     match call(http, sw, Method::POST, "/messages", Some(&body), Some(key)).await {
         Ok(j) => match j["data"]["message_id"].as_str() {
             Some(id) => Sent::Ok(id.to_string()),
@@ -132,7 +166,8 @@ pub struct Variable {
 }
 
 pub async fn templates(http: &reqwest::Client, sw: &SendWia) -> Result<Vec<Template>, Rejected> {
-    let j = call(http, sw, Method::GET, &format!("/templates?gateway=official&status=all&limit=100&from={}", sw.account), None, None).await?;
+    let from = account(http, sw).await?;
+    let j = call(http, sw, Method::GET, &format!("/templates?gateway=official&status=all&limit=100&from={from}"), None, None).await?;
     serde_json::from_value(j["data"]["data"].clone()).map_err(|_| Rejected { status: 0, code: "shape".into(), text: "Jawaban daftar template dari SendWia tidak dikenali.".into() })
 }
 /// `refresh`: SendWia menanyakan statusnya langsung ke Meta.

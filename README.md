@@ -20,7 +20,7 @@ Mengubah tampilan: biarkan server menyala, lalu `pnpm dev` di folder `web` dan b
 
 ## Menyalakan WhatsApp
 
-1. Isi `SENDWIA_API_KEY` dan `SENDWIA_ACCOUNT` di `.env` (lihat `.env.example`), lalu nyalakan ulang server. Template diambil otomatis dari SendWia tiap 10 menit, dan admin mengelolanya di menu Template.
+1. Isi `SENDWIA_API_KEY` di `.env` (lihat `.env.example`), lalu nyalakan ulang server. Nomor resminya boleh dihubungkan belakangan di SendWia: CRM mengenalinya sendiri dalam semenit. Template diambil otomatis dari SendWia tiap 10 menit, dan admin mengelolanya di menu Template.
 2. Di server produksi isi `SENDWIA_KIRIM=true`. Selain itu antrean tidak pernah mengirim, supaya data contoh tidak sampai ke orang sungguhan. "Kirim tes" tetap bisa.
 3. Di SendWia, tambahkan webhook `<PUBLIC_URL>/api/webhooks/sendwia` untuk nomor itu dengan event `message.received`, `message.sent_from_phone`, `message.sent_by_agent`, `message.status`, `message.failed`, dan `contact.opted_out`, lalu isi rahasianya di `SENDWIA_WEBHOOK_SECRET`. Tanpa webhook pesan tetap terkirim, tetapi status sampai, dibaca, dan balasan STOP tidak masuk, dan chat baru hanya diperiksa tiap menit. Webhook ChatGerCep yang sudah ada jangan dihapus.
 4. Di menu Otomasi WhatsApp: kirim tes ke nomor sendiri, baru nyalakan pengirimannya.

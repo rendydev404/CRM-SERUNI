@@ -194,9 +194,10 @@ impl WaTemplateInput {
 /// Ajukan template baru ke Meta lewat SendWia.
 async fn submit(st: &AppState, t: &WaTemplateInput) -> ApiResult<WaTemplate> {
     let sw = account(st)?;
+    let from = sendwia::account(&st.http, sw).await?;
     let examples: Vec<&str> = t.params.iter().filter_map(|p| FIELDS.iter().find(|f| f.0 == p).map(|f| f.1)).collect();
     let mut body = json!({
-        "gateway": "official", "account": sw.account, "name": t.name, "meta_name": t.name, "category": t.category, "language": "id",
+        "gateway": "official", "account": from, "name": t.name, "meta_name": t.name, "category": t.category, "language": "id",
         "body": t.body.replace("{{", "{{var"), "examples": examples,
     });
     if !t.footer.is_empty() {

@@ -13,12 +13,13 @@ const RANK: &str = "array_position(array['sent', 'delivered', 'read', 'failed'],
 pub async fn sync(st: &AppState) -> anyhow::Result<bool> {
     // Hanya di server produksi: komputer pengembang tidak menyalin nomor customer sungguhan.
     let Some(sw) = st.cfg.wa.as_ref().filter(|w| w.live) else { return Ok(false) };
+    let Some(from) = sw.account.get() else { return Ok(false) };
     // Satu pengambilan saja pada satu waktu; yang datang selagi berjalan cukup menunggu putaran berikutnya.
     let Ok(_busy) = st.outbox_sync.try_lock() else { return Ok(false) };
     let mut cursor: Option<String> = None;
     loop {
         let next = cursor.as_deref().map(|c| format!("&cursor={c}")).unwrap_or_default();
-        let j = sendwia::call(&st.http, sw, reqwest::Method::GET, &format!("/messages?limit=100&from={}{next}", sw.account), None, None).await.map_err(|e| anyhow::anyhow!(e.text))?;
+        let j = sendwia::call(&st.http, sw, reqwest::Method::GET, &format!("/messages?limit=100&from={from}{next}"), None, None).await.map_err(|e| anyhow::anyhow!(e.text))?;
         let rows = j["data"].as_array().cloned().unwrap_or_default();
         let fresh = store(&st.db, &rows).await?;
         cursor = j["next_cursor"].as_str().map(String::from);

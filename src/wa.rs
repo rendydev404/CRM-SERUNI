@@ -160,7 +160,7 @@ const FAILED_IN_ROW: i64 = 5;
 /// Satu putaran: kirim paling banyak satu pesan bila sekarang waktunya. true = ada yang diproses.
 pub async fn tick(st: &AppState) -> anyhow::Result<bool> {
     let s = settings(&st.db).await?;
-    let Some(sw) = st.cfg.wa.as_ref().filter(|w| w.live && s.enabled) else { return Ok(false) };
+    let Some(sw) = st.cfg.wa.as_ref().filter(|w| w.live && s.enabled && w.account.get().is_some()) else { return Ok(false) };
     let ready = rules::ready(&st.db).await?;
     if ready.is_empty() {
         return Ok(false);
@@ -235,9 +235,20 @@ pub async fn worker(st: AppState) {
             }
             cleaned = Some(std::time::Instant::now());
         }
-        // Daftar template dan persetujuan Meta mengikuti SendWia tanpa perlu ditekan.
-        if let Some(sw) = &st.cfg.wa && synced.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) {
-            if let Err(e) = crate::templates::sync(&st, sw).await {
+        // Daftar template dan persetujuan Meta mengikuti SendWia tanpa perlu ditekan. Selama nomor resminya belum terhubung, dicek tiap menit.
+        let every = |sw: &crate::config::SendWia| Duration::from_secs(if sw.account.get().is_some() { 600 } else { 60 });
+        if let Some(sw) = &st.cfg.wa && synced.is_none_or(|t| t.elapsed() > every(sw)) {
+            let before = sw.account.get();
+            let found = sendwia::find(&st.http, sw).await;
+            if let Ok(id) = &found && before.as_ref() != Some(id) {
+                tracing::info!("nomor WhatsApp resmi dipakai: {id}");
+                st.tell("wa");
+            }
+            if let Err(e) = &found {
+                if e.code != "no_number" {
+                    tracing::warn!("mencari nomor resmi: {}", e.text);
+                }
+            } else if let Err(e) = crate::templates::sync(&st, sw).await {
                 tracing::warn!("sinkron template: {e}");
             }
             synced = Some(std::time::Instant::now());
@@ -379,7 +390,8 @@ async fn sender(_: User, State(st): State<AppState>) -> ApiResult<Json<Option<Wa
     let get = |path: &'static str| sendwia::call(&st.http, sw, reqwest::Method::GET, path, None, None);
     let (accounts, balance) = tokio::join!(get("/accounts"), get("/balance"));
     let accounts = accounts?;
-    let a = accounts["data"].as_array().and_then(|l| l.iter().find(|a| a["id"] == sw.account.as_str())).ok_or_else(|| AppError::bad("Nomor pengirim di pengaturan server tidak ada di akun SendWia ini."))?;
+    let id = sendwia::account(&st.http, sw).await?;
+    let a = accounts["data"].as_array().and_then(|l| l.iter().find(|a| a["id"] == id.as_str())).ok_or_else(|| AppError::bad("Nomor pengirim di pengaturan server tidak ada di akun SendWia ini."))?;
     let text = |k: &str| a[k].as_str().unwrap_or_default().to_string();
     let balance = balance.ok().and_then(|b| b["data"]["spendable"].as_f64().or(b["data"]["amount"].as_f64())).map(|n| n as i64);
     Ok(Json(Some(WaSender { name: text("name"), phone: text("phone_number"), online: a["status"] == "connected", balance })))
@@ -395,7 +407,7 @@ async fn switch(_: Admin, State(st): State<AppState>, Json(input): Json<WaSwitch
         match &st.cfg.wa {
             None => return Err(AppError::bad("API key SendWia belum dipasang di server, jadi pengiriman belum bisa dinyalakan.")),
             Some(w) if !w.live => return Err(AppError::bad("Pengiriman dikunci di server ini, supaya data contoh tidak terkirim ke orang sungguhan.")),
-            _ => {}
+            Some(w) => { sendwia::account(&st.http, w).await?; }
         }
         if rules::ready(&st.db).await?.is_empty() {
             return Err(AppError::bad("Belum ada jenis pesan yang siap. Pilih templatenya dulu."));

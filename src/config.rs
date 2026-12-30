@@ -1,3 +1,5 @@
+use std::sync::{Arc, RwLock};
+
 #[derive(Clone)]
 pub struct Config {
     pub database_url: String,
@@ -26,10 +28,28 @@ pub struct ChatGercep {
 pub struct SendWia {
     pub base: String,
     pub key: String,
-    /// Id nomor pengirim di SendWia (acc_…).
-    pub account: String,
+    pub account: Account,
     /// Antrean boleh mengirim ke pelanggan. Mati di komputer pengembang, supaya data contoh tidak pernah terkirim ke orang sungguhan.
     pub live: bool,
+}
+
+/// Id nomor pengirim di SendWia (acc_…). Tidak diisi di pengaturan = dicari sendiri begitu nomor resminya terhubung (`sendwia::find`).
+#[derive(Clone)]
+pub struct Account {
+    id: Arc<RwLock<Option<String>>>,
+    pub fixed: bool,
+}
+impl Account {
+    pub fn new(id: Option<String>) -> Self {
+        Self { fixed: id.is_some(), id: Arc::new(RwLock::new(id)) }
+    }
+    /// None = belum ada nomor resmi yang terhubung.
+    pub fn get(&self) -> Option<String> {
+        self.id.read().unwrap().clone()
+    }
+    pub fn set(&self, id: &str) {
+        *self.id.write().unwrap() = Some(id.to_string());
+    }
 }
 
 fn opt(key: &str) -> Option<String> {
@@ -51,13 +71,10 @@ pub fn load_dotenv() {
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
-        let wa = match (opt("SENDWIA_API_KEY"), opt("SENDWIA_ACCOUNT")) {
-            (Some(key), Some(account)) => Some(SendWia {
-                base: opt("SENDWIA_API_URL").unwrap_or_else(|| "https://api.sendwia.com".into()).trim_end_matches('/').to_string(),
-                key, account, live: opt("SENDWIA_KIRIM").as_deref() == Some("true"),
-            }),
-            _ => None,
-        };
+        let wa = opt("SENDWIA_API_KEY").map(|key| SendWia {
+            base: opt("SENDWIA_API_URL").unwrap_or_else(|| "https://api.sendwia.com".into()).trim_end_matches('/').to_string(),
+            key, account: Account::new(opt("SENDWIA_ACCOUNT")), live: opt("SENDWIA_KIRIM").as_deref() == Some("true"),
+        });
         Ok(Self {
             database_url: opt("DATABASE_URL").ok_or_else(|| anyhow::anyhow!("DATABASE_URL belum diisi"))?,
             bind: opt("BIND").unwrap_or_else(|| "0.0.0.0:8791".into()),
