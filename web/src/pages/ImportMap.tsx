@@ -9,9 +9,9 @@ import type { Mapping } from '@/api/types/Mapping'
 import type { Preview } from '@/api/types/Preview'
 import type { UploadInfo } from '@/api/types/UploadInfo'
 import { nowQuery, PageTitle } from '@/app/Shell'
-import { angka, CHANNEL, rp, tgl } from '@/lib/format'
+import { angka, CHANNEL, channelColor, rp, tgl } from '@/lib/format'
 import { importMapRoute } from '@/router'
-import { Button, Card, Chip, cx, Empty, ErrorBox, Field, Select, Skeleton } from '@/ui'
+import { Button, Card, Chip, cx, Empty, ErrorBox, Field, optionsOf, Select, Skeleton } from '@/ui'
 
 const COLUMNS: [keyof Mapping, string][] = [
   ['phone', 'Nomor HP'],
@@ -81,13 +81,7 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
           <div className="grid gap-3.5 border-t p-4 sm:p-5">
             <Field label="Sumber belanja" hint={channel.startsWith('tiktok') ? 'Berkas TikTok Shop 1 dan 2 sama bentuknya, pastikan tokonya benar.' : undefined}>
               {(x) => (
-                <Select value={channel} onChange={(e) => setChannel(e.target.value)} {...x}>
-                  {Object.entries(CHANNEL).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </Select>
+                <Select value={channel} options={optionsOf(CHANNEL, channelColor)} onChange={setChannel} {...x} />
               )}
             </Field>
             {COLUMNS.map(([key, label]) => {
@@ -99,14 +93,7 @@ function Form({ token, info }: { token: string; info: UploadInfo }) {
                     {label}
                     {key === 'phone' && <span className="text-bad"> wajib</span>}
                   </label>
-                  <Select id={`k-${key}`} aria-invalid={key === 'phone' && col === null} value={col ?? ''} onChange={(e) => setMapping({ ...mapping, [key]: e.target.value === '' ? null : Number(e.target.value) })}>
-                    <option value="">Tidak ada</option>
-                    {info.header.map((h, i) => (
-                      <option key={i} value={i}>
-                        {h || `Kolom ${i + 1}`}
-                      </option>
-                    ))}
-                  </Select>
+                  <Select id={`k-${key}`} aria-invalid={key === 'phone' && col === null} value={`${col ?? ''}`} options={[{ value: '', label: 'Tidak ada' }, ...info.header.map((h, i) => ({ value: `${i}`, label: h || `Kolom ${i + 1}` }))]} onChange={(v) => setMapping({ ...mapping, [key]: v === '' ? null : Number(v) })} />
                   {sample && <span className="truncate text-[12.5px] text-muted sm:col-start-2">Contoh: {sample}</span>}
                 </div>
               )

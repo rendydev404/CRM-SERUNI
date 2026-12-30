@@ -192,15 +192,7 @@ function Rules({ d }: { d: WaPage }) {
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t p-3 sm:px-5">
             {admin && (
-              <Select aria-label={`Template untuk ${kindLabel(r.kind)}`} className="min-w-0 flex-1 basis-56" value={r.template?.id ?? ''} disabled={save.isPending} onChange={(e) => save.mutate({ kind: r.kind, template_id: Number(e.target.value) })}>
-                {!r.template && <option value="">Pilih template</option>}
-                {r.template && !usable.some((t) => t.id === r.template!.id) && <option value={r.template.id}>{r.template.name}</option>}
-                {usable.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </Select>
+              <Select aria-label={`Template untuk ${kindLabel(r.kind)}`} className="min-w-0 flex-1 basis-56" value={`${r.template?.id ?? ''}`} disabled={save.isPending} options={[...(r.template ? [] : [{ value: '', label: 'Pilih template' }]), ...(r.template && !usable.some((t) => t.id === r.template!.id) ? [r.template] : []).concat(usable).map((t) => ({ value: `${t.id}`, label: t.name }))]} onChange={(v) => save.mutate({ kind: r.kind, template_id: Number(v) })} />
             )}
             <span className="num text-[13px] text-muted">
               {angka(r.waiting)} menunggu, {angka(r.sent)} terkirim
@@ -262,13 +254,7 @@ function Test({ rules, onClose }: { rules: WaRule[]; onClose: () => void }) {
       >
         <Field label="Jenis pesan">
           {(x) => (
-            <Select value={kind} onChange={(e) => setKind(e.target.value)} {...x}>
-              {rules.map((r) => (
-                <option key={r.kind} value={r.kind}>
-                  {kindLabel(r.kind)}
-                </option>
-              ))}
-            </Select>
+            <Select value={kind} options={rules.map((r) => ({ value: r.kind, label: kindLabel(r.kind) }))} onChange={setKind} {...x} />
           )}
         </Field>
         <Field label="Nomor WhatsApp" error={send.error?.message} hint="Memakai data contoh dan tidak masuk riwayat customer. Biayanya tetap dipotong dari saldo SendWia.">

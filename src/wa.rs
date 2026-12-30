@@ -125,12 +125,17 @@ fn products(titles: &[String]) -> String {
         [] => String::new(),
     }
 }
-fn vars(params: &[String], b: &Buyer) -> Vec<String> {
+/// Sapaan untuk customer yang namanya tidak diketahui. Meta menolak isian kosong, jadi "Halo Kak {{1}}" tidak boleh menjadi "Halo Kak Kak".
+fn nameless(body: &str, n: usize) -> &'static str {
+    let before = body.split(&format!("{{{{{n}}}}}")).next().unwrap_or_default().trim_end().to_lowercase();
+    if before.split(|c: char| !c.is_alphabetic()).rfind(|w| !w.is_empty()).is_some_and(|w| ["kak", "kakak"].contains(&w)) { "Sahabat Seruni" } else { "Kak" }
+}
+fn vars(params: &[String], body: &str, b: &Buyer) -> Vec<String> {
     let anon = b.name.is_empty() || b.name == "Customer";
-    params.iter().map(|p| {
+    params.iter().enumerate().map(|(i, p)| {
         let v = match p.as_str() {
-            "nama" => if anon { "Kak".into() } else { b.name.split_whitespace().next().unwrap_or("Kak").to_string() },
-            "nama_lengkap" => if anon { "Kak".into() } else { b.name.clone() },
+            "nama" => if anon { nameless(body, i + 1).into() } else { b.name.split_whitespace().next().unwrap_or("Kak").to_string() },
+            "nama_lengkap" => if anon { nameless(body, i + 1).into() } else { b.name.clone() },
             "toko" => channel::public_name(&b.channel).to_string(),
             "produk" => products(&b.items),
             "no_pesanan" => b.order_no.clone().filter(|n| !n.starts_with("AUTO-")).unwrap_or_else(|| "-".into()),
@@ -188,7 +193,7 @@ pub async fn tick(st: &AppState) -> anyhow::Result<bool> {
     let template = ready.iter().find(|r| r.0 == kind).map(|r| &r.1).ok_or_else(|| anyhow::anyhow!("jenis pesan {kind} tidak dikenal"))?;
 
     let buyer: Buyer = sqlx::query_as("select c.name, c.phone, coalesce(o.channel, c.channel) as channel, c.city, o.order_no, array(select i.name from order_items i where i.order_id = o.id order by i.id) as items, o.total, o.courier, o.tracking from customers c left join orders o on o.id = $2 where c.id = $1").bind(customer).bind(order).fetch_one(&st.db).await?;
-    let v = vars(&template.params, &buyer);
+    let v = vars(&template.params, &template.body, &buyer);
     let result = match phone::whatsapp(&buyer.phone) {
         Some(to) => {
             // Id database ikut di kunci: database yang dibuat ulang tidak memakai kunci lama.
@@ -433,7 +438,7 @@ async fn test(_: Admin, State(st): State<AppState>, Json(input): Json<WaTestInpu
     }
     let to = phone::whatsapp(&input.phone).ok_or_else(|| AppError::field("phone", "Nomor WhatsApp belum benar."))?;
     let b = Buyer { name: "Sari Lestari".into(), phone: String::new(), channel: "shopee".into(), city: "Bandung".into(), order_no: Some("CONTOH123".into()), items: vec!["Brightening Serum".into()], total: Some(149_000), courier: Some("JNT REG".into()), tracking: Some("JX0123456789".into()) };
-    match sendwia::send(&st.http, sw, t.sendwia_id, &to, &vars(&t.params, &b), &format!("crm-tes-{}", uuid::Uuid::new_v4())).await {
+    match sendwia::send(&st.http, sw, t.sendwia_id, &to, &vars(&t.params, &t.body, &b), &format!("crm-tes-{}", uuid::Uuid::new_v4())).await {
         Sent::Ok(_) => Ok(StatusCode::NO_CONTENT),
         Sent::Failed { text: e, .. } | Sent::Later(e) | Sent::Stop(e) => Err(AppError::Bad(e)),
     }
@@ -530,8 +535,17 @@ mod tests {
     #[test]
     fn isi_template_selalu_layak_kirim() {
         let b = Buyer { name: "Customer".into(), phone: String::new(), channel: "tiktok".into(), city: String::new(), order_no: Some("AUTO-ab12".into()), items: vec!["Serum\n  Pria".into()], total: None, courier: Some("JNT COD".into()), tracking: Some("JX1".into()) };
-        assert_eq!(vars(&crate::templates::FIELDS.map(|f| f.0.to_string()), &b), ["Kak", "Kak", "TikTok Shop", "Serum Pria", "-", "-", "-", "J&T Express", "JX1", "https://cekresi.com/?noresi=JX1"]);
+        assert_eq!(vars(&crate::templates::FIELDS.map(|f| f.0.to_string()), "", &b), ["Kak", "Kak", "TikTok Shop", "Serum Pria", "-", "-", "-", "J&T Express", "JX1", "https://cekresi.com/?noresi=JX1"]);
         assert_eq!([0, 950, 149_000, 1_250_000].map(rupiah), ["Rp 0", "Rp 950", "Rp 149.000", "Rp 1.250.000"]);
+    }
+    #[test]
+    fn customer_tanpa_nama_tidak_disapa_dua_kali() {
+        let b = |name: &str| Buyer { name: name.into(), phone: String::new(), channel: "tiktok".into(), city: String::new(), order_no: None, items: vec![], total: None, courier: None, tracking: None };
+        let greet = |body: &str, name: &str| render(body, &vars(&["nama".into()], body, &b(name)));
+        assert_eq!(greet("Halo Kak {{1}}, apa kabar?", "Customer"), "Halo Kak Sahabat Seruni, apa kabar?");
+        assert_eq!(greet("Halo Kak *{{1}}*!", ""), "Halo Kak *Sahabat Seruni*!");
+        assert_eq!(greet("Halo {{1}}, apa kabar?", "Customer"), "Halo Kak, apa kabar?");
+        assert_eq!(greet("Halo Kak {{1}}, apa kabar?", "Dewi Safitri"), "Halo Kak Dewi, apa kabar?");
     }
     #[test]
     fn judul_toko_diringkas() {

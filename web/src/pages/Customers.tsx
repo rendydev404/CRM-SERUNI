@@ -4,9 +4,9 @@ import { api } from '@/api/client'
 import type { CustomerPage } from '@/api/types/CustomerPage'
 import type { CustomerRow } from '@/api/types/CustomerRow'
 import { PageTitle } from '@/app/Shell'
-import { angka, CHANNEL, contact, hariLalu, rp } from '@/lib/format'
+import { angka, CHANNEL, channelColor, contact, hariLalu, rp } from '@/lib/format'
 import { customersRoute } from '@/router'
-import { Card, Chip, cx, Empty, ErrorBox, Pager, Select, Skeleton, ContactButton, WaChip } from '@/ui'
+import { Card, Chip, cx, Empty, ErrorBox, optionsOf, Pager, Select, Skeleton, ContactButton, WaChip } from '@/ui'
 
 const TABS = [
   [undefined, 'Semua', 'all', 'Satu baris per orang, dikenali dari nomor HP atau username Shopee.'],
@@ -39,19 +39,8 @@ export default function Customers() {
             ))}
           </nav>
           <div className="flex flex-wrap gap-2">
-            <Select aria-label="Sumber belanja" className="w-auto max-sm:flex-1" value={s.channel ?? ''} onChange={(e) => set({ channel: (e.target.value || undefined) as typeof s.channel })}>
-              <option value="">Semua sumber</option>
-              {Object.entries(CHANNEL).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </Select>
-            <Select aria-label="Urutkan" className="w-auto max-sm:flex-1" value={s.sort ?? ''} onChange={(e) => set({ sort: (e.target.value || undefined) as typeof s.sort })}>
-              <option value="">Terakhir beli</option>
-              <option value="belanja">Belanja terbesar</option>
-              <option value="sering">Paling sering beli</option>
-            </Select>
+            <Select aria-label="Sumber belanja" className="w-auto max-sm:flex-1" value={s.channel ?? ''} options={[{ value: '', label: 'Semua sumber' }, ...optionsOf(CHANNEL, channelColor)]} onChange={(v) => set({ channel: (v || undefined) as typeof s.channel })} />
+            <Select aria-label="Urutkan" className="w-auto max-sm:flex-1" value={s.sort ?? ''} options={optionsOf({ '': 'Terakhir beli', belanja: 'Belanja terbesar', sering: 'Paling sering beli' })} onChange={(v) => set({ sort: (v || undefined) as typeof s.sort })} />
           </div>
         </div>
         {s.q && (

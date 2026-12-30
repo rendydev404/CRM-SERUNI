@@ -13,7 +13,7 @@ import type { ContactsSaved } from '@/api/types/ContactsSaved'
 import { PageTitle } from '@/app/Shell'
 import { angka } from '@/lib/format'
 import { contactsRoute } from '@/router'
-import { Button, Card, Confirm, cx, Dialog, Empty, ErrorBox, Field, Input, Select, Skeleton, Switch } from '@/ui'
+import { Button, Card, Confirm, cx, Dialog, Empty, ErrorBox, Field, Input, optionsOf, Select, Skeleton, Switch } from '@/ui'
 import { Search } from '@/ui/Search'
 
 export const RULE: Record<string, string> = { default: 'Ikut aturan umum', always: 'Selalu dibalas AI', never: 'Jangan dibalas AI' }
@@ -167,13 +167,7 @@ export default function Contacts() {
                   <li key={r.phone} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-2.5 last:border-b-0 sm:px-5">
                     <Who r={r} />
                     <span className="flex items-center gap-1 max-sm:w-full">
-                      <Select aria-label={`Aturan AI untuk ${r.name || nice(r.phone)}`} className="w-auto max-sm:flex-1" value={r.rule} disabled={busy(r)} onChange={(e) => set(r, e.target.value)}>
-                        {Object.entries(RULE).map(([k, v]) => (
-                          <option key={k} value={k}>
-                            {v}
-                          </option>
-                        ))}
-                      </Select>
+                      <Select aria-label={`Aturan AI untuk ${r.name || nice(r.phone)}`} className="w-auto max-sm:flex-1" value={r.rule} disabled={busy(r)} options={optionsOf(RULE)} onChange={(v) => set(r, v)} />
                       <button type="button" aria-label={`Hapus ${r.name || nice(r.phone)}`} title="Hapus" onClick={() => setOpen(r)} className="grid size-10 place-items-center rounded-lg text-muted hover:bg-soft hover:text-bad">
                         <Trash2 size={16} />
                       </button>

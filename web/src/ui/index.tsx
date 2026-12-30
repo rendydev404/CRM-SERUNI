@@ -1,7 +1,9 @@
 import { AlertCircle, ChevronLeft, ChevronRight, MessageCircle, ShoppingBag, X } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { optionsOf, Select } from './Select'
 import { shopeeLink, type Tone, tgl, today, WA, waLink } from '@/lib/format'
 
+export { optionsOf, Select }
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
 type BtnProps = ComponentProps<'button'> & { tone?: 'main' | 'bad'; small?: boolean; busy?: boolean }
@@ -50,7 +52,6 @@ export function Field({ label, hint, error, className, children }: { label: Reac
 }
 
 export const Input = ({ className, ...p }: ComponentProps<'input'>) => <input className={cx('input', className)} {...p} />
-export const Select = ({ className, ...p }: ComponentProps<'select'>) => <select className={cx('input', className)} {...p} />
 export const Textarea = ({ className, ...p }: ComponentProps<'textarea'>) => <textarea className={cx('input', className)} {...p} />
 
 /** Sakelar nyala/mati. */
@@ -194,14 +195,9 @@ export function PeriodPicker({ value, onChange }: { value: PeriodSearch; onChang
         aria-label="Periode"
         className="w-auto"
         value={value.period ?? 'month'}
-        onChange={(e) => (e.target.value === 'custom' ? setCustom(true) : onChange({ period: e.target.value === 'month' ? undefined : e.target.value }))}
-      >
-        {Object.entries(PERIODS).map(([k, v]) => (
-          <option key={k} value={k}>
-            {k === 'custom' && value.period === 'custom' ? periodText(value) : v}
-          </option>
-        ))}
-      </Select>
+        options={optionsOf({ ...PERIODS, custom: value.period === 'custom' ? periodText(value) : PERIODS.custom! })}
+        onChange={(v) => (v === 'custom' ? setCustom(true) : onChange({ period: v === 'month' ? undefined : v }))}
+      />
       {value.period === 'custom' && (
         <Button small onClick={() => setCustom(true)}>
           Ubah tanggal

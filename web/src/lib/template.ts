@@ -19,5 +19,19 @@ export const countVars = (body: string) => {
   return set.every((n, i) => n === i + 1) ? set.length : null
 }
 export const fill = (body: string, vars: string[]) => body.replace(/\{\{\s*(\d+)\s*\}\}/g, (m, n) => vars[Number(n) - 1] ?? m)
+/** Potongan contoh pesan untuk ditampilkan: `field` terisi bila potongannya dari data customer, `bold` untuk *huruf tebal* gaya WhatsApp. */
+export type Piece = { text: string; bold: boolean; field?: string }
+export const pieces = (body: string, params: string[]): Piece[] =>
+  body.split(/(\*(?! )[^*\n]+(?<! )\*)/g).flatMap((part, i) => {
+    const bold = i % 2 === 1
+    return (bold ? part.slice(1, -1) : part)
+      .split(/(\{\{\s*\d+\s*\}\})/g)
+      .filter(Boolean)
+      .map((text) => {
+        const n = /^\{\{\s*(\d+)\s*\}\}$/.exec(text)?.[1]
+        const field = n && FIELDS[params[Number(n) - 1] ?? '']
+        return n ? { text: field ? field[1] : `{{${n}}}`, bold, field: field ? field[0] : 'Belum dipilih' } : { text, bold }
+      })
+  })
 /** Contoh isi pesan. Penanda yang belum dipilih isinya tetap terlihat sebagai {{n}}. */
 export const sample = (body: string, params: string[]) => fill(body, params.map((p, i) => FIELDS[p]?.[1] ?? `{{${i + 1}}}`))

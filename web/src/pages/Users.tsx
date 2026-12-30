@@ -5,7 +5,7 @@ import { ApiError, api } from '@/api/client'
 import type { UserInput } from '@/api/types/UserInput'
 import type { UserRow } from '@/api/types/UserRow'
 import { PageTitle } from '@/app/Shell'
-import { Button, Card, Chip, Dialog, ErrorBox, Field, Input, Select, Skeleton } from '@/ui'
+import { Button, Card, Chip, Dialog, ErrorBox, Field, Input, optionsOf, Select, Skeleton } from '@/ui'
 
 export default function Users() {
   const [edit, setEdit] = useState<UserRow | 'new'>()
@@ -64,10 +64,7 @@ function Form({ user, onClose }: { user?: UserRow; onClose: () => void }) {
         </Field>
         <Field label="Peran" error={err.role}>
           {(x) => (
-            <Select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} {...x}>
-              <option value="cs">CS</option>
-              <option value="admin">Admin</option>
-            </Select>
+            <Select value={f.role} options={optionsOf({ cs: 'CS', admin: 'Admin' })} onChange={(role) => setF({ ...f, role })} {...x} />
           )}
         </Field>
         <label className="flex items-center gap-2.5 font-semibold">

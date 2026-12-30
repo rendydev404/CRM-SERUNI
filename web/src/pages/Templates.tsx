@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { toast } from 'sonner'
 import { ApiError, api } from '@/api/client'
 import { useMe } from '@/api/me'
@@ -9,8 +9,8 @@ import type { WaTemplate } from '@/api/types/WaTemplate'
 import type { WaTemplateInput } from '@/api/types/WaTemplateInput'
 import { PageTitle } from '@/app/Shell'
 import { kindLabel } from '@/lib/rules'
-import { countVars, FIELDS, sample } from '@/lib/template'
-import { Button, Card, Chip, Confirm, cx, Dialog, Empty, ErrorBox, Field, Input, Select, Skeleton, Textarea } from '@/ui'
+import { countVars, FIELDS, pieces } from '@/lib/template'
+import { Button, Card, Chip, Confirm, cx, Dialog, Empty, ErrorBox, Field, Input, optionsOf, Select, Skeleton, Textarea } from '@/ui'
 
 const STATUS: Record<string, [string, 'ok' | 'info' | 'bad' | 'warn']> = { APPROVED: ['Disetujui Meta', 'ok'], PENDING: ['Menunggu Meta', 'warn'], REJECTED: ['Ditolak Meta', 'bad'], PAUSED: ['Dijeda Meta', 'bad'], DISABLED: ['Dimatikan Meta', 'bad'] }
 const CATEGORY: Record<string, string> = { MARKETING: 'Promosi', UTILITY: 'Info pesanan' }
@@ -67,10 +67,11 @@ export default function Templates() {
                 <div className="flex-1 px-4 sm:px-5">
                   {t.params.length > 0 && (
                     <p className="mb-1.5 text-[13px] text-muted">
-                      <b className="font-semibold text-ink">Contoh.</b> Isinya mengikuti data tiap customer.
+                      <b className="font-semibold text-ink">Contoh.</b> Bagian yang <Filled>berwarna</Filled> berganti sesuai data tiap customer.
                     </p>
                   )}
                   <Bubble body={t.body} footer={t.footer} params={t.params} />
+                  {t.params.length > 0 && <Legend params={t.params} />}
                   {t.reason && <p className="mt-2 text-[13px] text-bad">{t.reason}</p>}
                   {!t.sendable && <p className="mt-2 text-[13px] text-muted">Memakai gambar atau tombol khusus, jadi tidak bisa untuk pesan otomatis.</p>}
                   {open > 0 && <p className="mt-2 text-[13px] text-muted">{open} penanda belum dipilih isinya. Data itu mungkin tidak ada di CRM.</p>}
@@ -102,9 +103,31 @@ export default function Templates() {
   )
 }
 
+/** Bagian pesan yang diisi dari data customer. */
+const Filled = ({ title, children }: { title?: string; children: ReactNode }) => (
+  <mark title={title} className="rounded bg-brand/15 px-0.5 py-0.5 text-brand-ink [box-decoration-break:clone]">
+    {children}
+  </mark>
+)
+/** Keterangan isi tiap penanda, di bawah contohnya. */
+const Legend = ({ params }: { params: string[] }) => (
+  <ul className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted">
+    {params.map((p, i) => (
+      <li key={i}>
+        <Filled>{`{{${i + 1}}}`}</Filled> {FIELDS[p]?.[0] ?? 'Belum dipilih'}
+      </li>
+    ))}
+  </ul>
+)
+
 export const Bubble = ({ body, footer, params }: { body: string; footer?: string; params: string[] }) => (
   <div className="max-w-xl rounded-lg rounded-tl-none bg-soft px-4 py-3">
-    <p className="whitespace-pre-line [overflow-wrap:anywhere]">{sample(body, params)}</p>
+    <p className="whitespace-pre-line [overflow-wrap:anywhere]">
+      {pieces(body, params).map((p, i) => {
+        const text = p.field ? <Filled title={p.field}>{p.text}</Filled> : p.text
+        return p.bold ? <strong key={i}>{text}</strong> : <span key={i}>{text}</span>
+      })}
+    </p>
     {footer && <p className="mt-1 text-[13px] text-muted">{footer}</p>}
   </div>
 )
@@ -138,13 +161,7 @@ function Edit({ t, onClose }: { t?: WaTemplate; onClose: () => void }) {
           )}
           <Field label="Kategori" error={err.category}>
             {(x) => (
-              <Select value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} {...x}>
-                {Object.entries(CATEGORY).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </Select>
+              <Select value={f.category} options={optionsOf(CATEGORY)} onChange={(category) => setF({ ...f, category })} {...x} />
             )}
           </Field>
         </div>
@@ -155,17 +172,16 @@ function Edit({ t, onClose }: { t?: WaTemplate; onClose: () => void }) {
           <fieldset className="grid gap-2">
             <legend className="mb-1 text-[13px] font-semibold">Isi setiap penanda</legend>
             {Array.from({ length: n }, (_, i) => (
-              <label key={i} className="grid grid-cols-[3.5rem_1fr] items-center gap-2">
+              <div key={i} className="grid grid-cols-[3.5rem_1fr] items-center gap-2">
                 <span className="num font-semibold">{`{{${i + 1}}}`}</span>
-                <Select value={f.params[i] ?? ''} aria-invalid={!!err.params && !f.params[i]} onChange={(e) => setF({ ...f, params: Array.from({ length: n }, (_, k) => (k === i ? e.target.value : (f.params[k] ?? ''))) })}>
-                  <option value="">Pilih isinya</option>
-                  {Object.entries(FIELDS).map(([k, [label, ex]]) => (
-                    <option key={k} value={k}>
-                      {label} (contoh: {ex})
-                    </option>
-                  ))}
-                </Select>
-              </label>
+                <Select
+                  value={f.params[i] ?? ''}
+                  aria-label={`Isi {{${i + 1}}}`}
+                  aria-invalid={!!err.params && !f.params[i]}
+                  options={[{ value: '', label: 'Pilih isinya' }, ...Object.entries(FIELDS).map(([value, [label, ex]]) => ({ value, label: `${label} (contoh: ${ex})` }))]}
+                  onChange={(v) => setF({ ...f, params: Array.from({ length: n }, (_, k) => (k === i ? v : (f.params[k] ?? ''))) })}
+                />
+              </div>
             ))}
             {err.params && <p className="text-[12.5px] font-medium text-bad">{err.params}</p>}
           </fieldset>
