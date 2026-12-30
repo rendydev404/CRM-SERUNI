@@ -1,0 +1,11 @@
+/target
+/.pgdata
+/.logs
+.env
+.env.*
+!.env.example
+node_modules
+/web/dist
+/web/.vite
+*.log
+/.uji

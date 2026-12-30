@@ -1,0 +1,9 @@
+[build]
+jobs = 4
+# Folder user Windows yang mengandung spasi membuat ld MinGW gagal. rust-lld menanganinya. Build Linux tidak terpengaruh.
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld"
+[env]
+# Uang (i64) menjadi number di TypeScript; nilainya jauh di bawah batas aman 2^53.
+TS_RS_LARGE_INT = "number"
+TS_RS_EXPORT_DIR = { value = "web/src/api/types", relative = true }

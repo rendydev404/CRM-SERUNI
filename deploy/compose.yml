@@ -1,0 +1,56 @@
+# Produksi: /opt/crm-seruni di server, di belakang Traefik milik Coolify. Isi .env dari env.contoh.
+# Nama layanan sengaja khas: jaringan coolify dipakai bersama aplikasi lain, dan nama layanan menjadi alamat di sana.
+name: crm-seruni
+services:
+  crm-seruni:
+    image: ghcr.io/rendydev404/crm-seruni:${VERSI:-latest}
+    restart: unless-stopped
+    depends_on:
+      crm-seruni-db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://crm:${POSTGRES_PASSWORD:?}@crm-seruni-db:5432/crm
+      PUBLIC_URL: https://${DOMAIN:?}
+      COOKIE_SECURE: "true"
+      SENDWIA_API_KEY: ${SENDWIA_API_KEY:-}
+      SENDWIA_ACCOUNT: ${SENDWIA_ACCOUNT:-}
+      SENDWIA_KIRIM: ${SENDWIA_KIRIM:-false}
+      SENDWIA_WEBHOOK_SECRET: ${SENDWIA_WEBHOOK_SECRET:-}
+      CHATGERCEP_URL: ${CHATGERCEP_URL:-}
+      CHATGERCEP_KEY: ${CHATGERCEP_KEY:-}
+      CHATGERCEP_NOMOR: ${CHATGERCEP_NOMOR:-}
+      ERP_DATABASE_URL: ${ERP_DATABASE_URL:-}
+    networks: [dalam, coolify]
+    mem_limit: 512m
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      traefik.http.middlewares.crm-seruni-https.redirectscheme.scheme: https
+      traefik.http.routers.crm-seruni-http.entrypoints: http
+      traefik.http.routers.crm-seruni-http.rule: Host(`${DOMAIN:?}`)
+      traefik.http.routers.crm-seruni-http.middlewares: crm-seruni-https
+      traefik.http.routers.crm-seruni.entrypoints: https
+      traefik.http.routers.crm-seruni.rule: Host(`${DOMAIN:?}`)
+      traefik.http.routers.crm-seruni.tls.certresolver: letsencrypt
+      traefik.http.services.crm-seruni.loadbalancer.server.port: "8791"
+  crm-seruni-db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: crm
+      POSTGRES_DB: crm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes: ["data:/var/lib/postgresql"]
+    networks: [dalam]
+    mem_limit: 768m
+    shm_size: 128m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crm -d crm"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+networks:
+  dalam:
+  coolify: { external: true }
+volumes:
+  data:

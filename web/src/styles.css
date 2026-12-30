@@ -1,0 +1,179 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/plus-jakarta-sans';
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-bg: var(--bg);
+  --color-card: var(--card);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-soft: var(--soft);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+}
+
+:root {
+  /* Plum dan merah muda dari ERP Seruni. */
+  --bg: #fbf6f7;
+  --card: #ffffff;
+  --ink: #2f1d26;
+  --muted: #76606a;
+  --line: #f2e6ea;
+  --field: #e2ced6;
+  --brand: #a5426a;
+  --brand-hover: #8e3459;
+  --brand-ink: #8e3459;
+  --on-brand: #ffffff;
+  --soft: #fbe6ee;
+  --softer: #fdf5f8;
+  --strip: #f7f1f3;
+  --bar-from: #b84a78;
+  --bar-to: #7b3051;
+  --logo: #8e3459;
+  /* Sumber belanja. Urutan dan warnanya lolos uji buta warna antar tetangga; ubah hanya bersama urutan di channel.rs. */
+  --c-shopee: #f47230;
+  --c-tiktok: #00b894;
+  --c-tiktok2: #f2a600;
+  --c-lazada: #6a4ce2;
+  --c-tokopedia: #ec4647;
+  --c-blibli: #5b6b7a;
+  --c-website: #257de0;
+  --c-retail: #008a17;
+  --c-seller: #ee7fac;
+  --c-lainnya: #a9b7c4;
+  --warn: #92500a;
+  --warn-soft: #fff4dc;
+  --info: #3b5fa3;
+  --info-soft: #e8f0fd;
+  --ok: #157347;
+  --ok-soft: #e2f6ea;
+  --bad: #c81e3a;
+  --bad-soft: #fdeaed;
+  --plain-soft: #f4ecef;
+  --shadow: 0 1px 2px rgb(90 30 55 / 0.05), 0 8px 24px -16px rgb(90 30 55 / 0.16);
+  /* Tinggi menu bawah; 0 bila tidak tampil. */
+  --dock: 0px;
+}
+.dark {
+  --bg: #1a1116;
+  --card: #2a1c24;
+  --ink: #f8eef2;
+  --muted: #c0a6b1;
+  --line: #3d2a34;
+  --field: #56404b;
+  --brand: #e987a9;
+  --brand-hover: #f2a5bf;
+  --brand-ink: #f7b9ce;
+  --on-brand: #2a1019;
+  --soft: #47283a;
+  --softer: #33222c;
+  --strip: #241820;
+  --logo: #f7dce5;
+  --bar-from: #9c4169;
+  --bar-to: #5d2440;
+  --c-shopee: #e76624;
+  --c-tiktok: #00a888;
+  --c-tiktok2: #d28e05;
+  --c-lazada: #9887ef;
+  --c-tokopedia: #eb6263;
+  --c-blibli: #b4c3d0;
+  --c-website: #338ced;
+  --c-retail: #0aac23;
+  --c-seller: #e24d8b;
+  --c-lainnya: #6f8496;
+  --warn: #fbc676;
+  --warn-soft: #3a2a10;
+  --info: #a9c4f5;
+  --info-soft: #26324d;
+  --ok: #86e0ae;
+  --ok-soft: #10382a;
+  --bad: #fda4af;
+  --bad-soft: #44161f;
+  --plain-soft: #3a2932;
+  --shadow: none;
+  color-scheme: dark;
+}
+
+@layer base {
+  * { border-color: var(--line); }
+  html { background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
+  body { font-family: var(--font-sans); font-size: 14px; line-height: 1.5; }
+  h1, h2, h3 { font-weight: 700; letter-spacing: -0.01em; }
+  button:not(:disabled), [role='button'], select, summary { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  ::selection { background: #f7c6d6; color: #2a1c24; }
+}
+
+@layer components {
+  .card { background: var(--card); border-radius: 16px; box-shadow: var(--shadow); min-width: 0; }
+  .bar { background: linear-gradient(90deg, var(--bar-from), var(--bar-to)); color: #fff; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-height: 38px; padding: 0 0.95rem; border-radius: 8px; border: 1px solid var(--field); background: var(--card); color: var(--ink); font-size: 13.5px; font-weight: 600; white-space: nowrap; transition: background-color 0.12s; }
+  .btn:hover:not(:disabled) { background: var(--softer); }
+  .btn:disabled { opacity: 0.55; cursor: default; }
+  .btn-main { background: var(--brand); border-color: transparent; color: var(--on-brand); }
+  .btn-main:hover:not(:disabled) { background: var(--brand-hover); }
+  .btn-bad { color: var(--bad); }
+  .btn-bad:hover:not(:disabled) { background: var(--bad-soft); }
+  .btn-sm { min-height: 34px; padding: 0 0.75rem; font-size: 13px; }
+
+  .input { width: 100%; min-height: 40px; padding: 0.45rem 0.75rem; border-radius: 8px; border: 1px solid var(--field); background: var(--card); color: var(--ink); font-size: 14px; }
+  .input::placeholder { color: color-mix(in srgb, var(--muted) 75%, transparent); }
+  .input:focus { outline: 2px solid var(--brand); outline-offset: -1px; border-color: transparent; }
+  .input[aria-invalid='true'] { border-color: var(--bad); }
+  .input:disabled { background: var(--plain-soft); color: var(--muted); }
+  select.input { appearance: none; padding-right: 2rem; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%23927b86' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 0.55rem center; background-size: 16px; }
+
+  .chip { display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--plain-soft); color: var(--muted); }
+  .chip-ok { background: var(--ok-soft); color: var(--ok); }
+  .chip-warn { background: var(--warn-soft); color: var(--warn); }
+  .chip-info { background: var(--info-soft); color: var(--info); }
+  .chip-bad { background: var(--bad-soft); color: var(--bad); }
+
+  .tab { display: inline-flex; align-items: center; gap: 0.45rem; min-height: 38px; padding: 0 0.8rem; border-radius: 8px; font-size: 13.5px; font-weight: 600; white-space: nowrap; color: var(--muted); }
+  .tab:hover { background: var(--softer); color: var(--ink); }
+  .tab[data-on='true'] { background: var(--soft); color: var(--brand-ink); }
+  .tab span { font-weight: 500; font-variant-numeric: tabular-nums; }
+
+  .link { color: var(--brand-ink); font-weight: 600; }
+  /* Balasan yang ditulis orang, supaya beda sekilas dari AI dan pesan otomatis. Jam, centang, dan link di dalamnya ikut terang. */
+  .by-admin { --muted: #fbdde8; --brand-ink: #ffe3ec; --bad: #ffe9ec; --brand: #fff; background: #8e3459; color: #fff; }
+  .dark .by-admin { background: #8a3a5e; }
+  .link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+  .table { width: 100%; font-size: 13.5px; }
+  .table th { padding: 0.65rem 1rem; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; border-top: 1px solid var(--line); }
+  .table td { padding: 0.75rem 1rem; border-top: 1px solid var(--line); vertical-align: top; }
+  .table :is(th, td):first-child { padding-left: 1.25rem; }
+  .table :is(th, td):last-child { padding-right: 1.25rem; }
+  .table .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .table tbody tr:hover { background: var(--softer); }
+
+  /* Menu samping: putih, halaman aktif merah muda. */
+  .side-link { display: flex; align-items: center; gap: 0.75rem; min-height: 44px; padding: 0 0.8rem; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--muted); }
+  .side-link svg { flex-shrink: 0; }
+  .side-link:hover { background: var(--softer); color: var(--ink); }
+  .side-link.active { background: var(--soft); color: var(--brand-ink); font-weight: 600; }
+  /* Menu bawah di HP dan tablet. */
+  .with-dock { --dock: calc(68px + env(safe-area-inset-bottom)); }
+  .dock-tab { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 0.2rem; padding-bottom: 0.65rem; font-size: 11.5px; font-weight: 600; color: var(--muted); -webkit-tap-highlight-color: transparent; }
+  .dock-tab.active { color: var(--brand-ink); font-weight: 700; }
+  .sheet[open] { animation: naik 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .sheet-item { display: flex; width: 100%; flex-direction: column; align-items: center; gap: 0.45rem; border-radius: 12px; padding: 0.6rem 0.25rem; font-size: 13px; font-weight: 500; }
+  .sheet-item:active, .sheet-item.active { background: var(--softer); }
+  .sheet-item.active { color: var(--brand-ink); font-weight: 600; }
+  /* Kotak ikon seperti "Kategori pilihan" di website. */
+  .tile { display: grid; place-items: center; flex-shrink: 0; width: 46px; height: 46px; border-radius: 14px; background: linear-gradient(160deg, var(--softer), var(--soft)); color: var(--brand); }
+
+  .skel { border-radius: 8px; background: var(--plain-soft); animation: redup 1.2s ease-in-out infinite alternate; }
+  dialog::backdrop { background: rgb(42 28 36 / 0.55); }
+}
+@keyframes redup { to { opacity: 0.45; } }
+@keyframes naik { from { transform: translateY(100%); } }
+@media (min-width: 64rem) { .with-dock { --dock: 0px; } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }

@@ -1,0 +1,87 @@
+/* Layar masuk: satu susunan, dua tampilan. Semua yang berbeda ada di variabel supaya perpindahannya bisa dianimasikan. */
+.lg {
+  --lg-bg: #2a1c24; --lg-ink: #f9ecef; --lg-soft: #dcc6cd; --lg-logo: #f9ecef; --lg-link: #f3c9d4;
+  --lg-btn: #edb9c6; --lg-btn-hover: #f7d3dc; --lg-btn-ink: #3a1526; --lg-eye-bg: #2a1c24; --lg-iris: #e987a9; --lg-iris-in: #ffd9e4; --lg-pupil: #5d1f3c;
+  position: relative; isolation: isolate; min-height: 100dvh; overflow: clip; background: #2a1c24; color: var(--lg-ink); color-scheme: dark; font-size: 15px;
+  /* Saat warna latar menyapu formulir, teksnya ikut berganti; jadi tidak pernah sewarna dengan latarnya. */
+  --lg-at: 0.4s; --lg-swap: 0.18s ease var(--lg-at);
+  transition: color var(--lg-swap);
+}
+/* Latar terang membuka dari jantung bunga, dan menutup kembali ke sana. */
+.lg::before { content: ''; position: absolute; inset: 0; z-index: -2; background: #eaf0e4; clip-path: circle(0 at var(--lg-spot, 70% 50%)); transition: clip-path 0.9s cubic-bezier(0.5, 0, 0.4, 1); }
+.lg[data-look='tangkai']::before { clip-path: circle(135% at var(--lg-spot, 70% 50%)); }
+.lg[data-look='tangkai'] {
+  --lg-bg: #eaf0e4; --lg-ink: #2f2028; --lg-soft: #57494f; --lg-logo: #8e3459; --lg-link: #8e3459;
+  --lg-btn: #8e3459; --lg-btn-hover: #75284a; --lg-btn-ink: #fff; --lg-eye-bg: #fff; --lg-iris: #a5426a; --lg-iris-in: #e58ba6; --lg-pupil: #3a1526;
+  color-scheme: light; --lg-at: 0.32s;
+}
+.lg canvas, .lg-stems { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
+.lg-stem { fill: none; stroke: #4f7049; stroke-width: 3; stroke-linecap: round; }
+.lg-moth { position: absolute; left: 0; top: 0; width: 76px; height: 65px; z-index: 2; pointer-events: none; will-change: transform; }
+.lg-flat { position: absolute; z-index: -1; left: 70%; top: 50%; width: min(1180px, 128vh); translate: -50% -50%; }
+
+.lg form { display: flex; flex-direction: column; justify-content: center; gap: 18px; width: 380px; min-height: 100dvh; margin-left: 8.5vw; padding: 110px 0 60px; }
+.lg-brand { position: absolute; left: 8.5vw; top: 52px; display: flex; align-items: center; gap: 10px; color: var(--lg-logo); transition: color var(--lg-swap); }
+.lg-brand svg { height: 32px; width: auto; }
+.lg-brand span { padding: 2px 7px; border-radius: 5px; font-size: 12px; font-weight: 700; background: color-mix(in srgb, currentColor 14%, transparent); }
+.lg h1 { font-size: 44px; line-height: 1.15; letter-spacing: -0.03em; }
+.lg-note { margin: -6px 0 12px; color: var(--lg-soft); transition: color var(--lg-swap); }
+.lg label { display: block; margin-bottom: 7px; font-size: 14px; font-weight: 600; }
+/* Latar kolom ada di pembungkusnya, bukan di input: warna isian otomatis peramban tidak bisa menutupi atau menahannya. */
+.lg-box {
+  position: relative; border-radius: 28px 8px; background: #47303c; box-shadow: inset 0 0 0 1.5px #8a6072, inset 0 0 0 0 #4f7049;
+  transition: background-color var(--lg-swap), box-shadow 0.25s ease, border-radius 0.9s ease;
+}
+.lg-box:has(input:focus) { box-shadow: inset 0 0 0 2.5px #edb9c6, inset 0 0 0 0 #4f7049; }
+.lg-input { display: block; width: 100%; height: 56px; padding: 0 20px; border: 0; outline: 0; background: none; color: inherit; font-size: 16px; transition: padding 0.9s ease; }
+.lg-box > .lg-input[name='password'] { padding-right: 62px; }
+.lg-input::-ms-reveal { display: none; }
+.lg-input:autofill { background-clip: text; -webkit-text-fill-color: var(--lg-ink); caret-color: var(--lg-ink); }
+.lg[data-look='tangkai'] .lg-box { border-radius: 0; background: #47303c00; box-shadow: inset 0 0 0 0 #8a607200, inset 0 -3px 0 0 #4f7049; }
+.lg[data-look='tangkai'] .lg-box:has(input:focus) { box-shadow: inset 0 0 0 0 #8a607200, inset 0 -4px 0 0 #35562f; }
+.lg[data-look='tangkai'] .lg-input { padding-left: 2px; }
+
+.lg-eye { position: absolute; right: 4px; top: 0; bottom: 0; display: grid; place-items: center; width: 52px; border-radius: 14px; color: var(--lg-link); transition: color var(--lg-swap); }
+.lg-eye:focus-visible { outline-offset: -6px; }
+.lg-eye svg { width: 38px; height: 38px; overflow: visible; }
+.lg-lid { fill: var(--lg-eye-bg); stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; }
+.lg-iris { fill: var(--lg-iris); }
+.lg-iris-in { fill: var(--lg-iris-in); }
+.lg-pupil { fill: var(--lg-pupil); }
+
+.lg-submit { min-height: 56px; margin-top: 6px; border-radius: 28px 8px; background: var(--lg-btn); color: var(--lg-btn-ink); font-size: 16px; font-weight: 700; transition: background-color 0.25s ease, color 0.25s ease, border-radius 0.9s ease, transform 0.2s; }
+.lg-submit:hover:not(:disabled) { background: var(--lg-btn-hover); }
+.lg-submit:active:not(:disabled) { transform: scale(0.98); }
+.lg[data-look='tangkai'] .lg-submit { border-radius: 28px; }
+.lg-error { padding: 10px 14px; border-radius: 10px; background: #f9d9dc; color: #8c1229; font-size: 14px; font-weight: 600; }
+.lg :focus-visible:not(input) { outline-color: currentColor; }
+
+.lg-looks { position: absolute; right: 32px; top: 40px; z-index: 3; display: flex; padding: 5px; border-radius: 99px; background: color-mix(in srgb, var(--lg-bg) 82%, var(--lg-ink)); transition: background-color var(--lg-swap); }
+.lg-looks::before { content: ''; position: absolute; left: 5px; top: 5px; bottom: 5px; width: calc(50% - 5px); border-radius: 99px; background: var(--lg-bg); box-shadow: 0 1px 5px rgb(40 10 25 / 0.3); transition: translate 0.6s cubic-bezier(0.3, 1.3, 0.5, 1), background-color var(--lg-swap); }
+.lg[data-look='tangkai'] .lg-looks::before { translate: 100% 0; }
+.lg-looks label { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; width: 116px; min-height: 40px; margin: 0; border-radius: 99px; font-size: 14px; cursor: pointer; }
+.lg-looks input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.lg-looks label:has(:focus-visible) { outline: 2px solid currentColor; outline-offset: 1px; }
+.lg-looks svg { width: 24px; height: 24px; transition: rotate 0.8s cubic-bezier(0.2, 1.4, 0.4, 1); }
+.lg-looks label:hover svg, .lg-looks label:has(:checked) svg { rotate: 45deg; }
+.lg-looks label:last-child svg { rotate: none; transition: scale 0.4s; transform-origin: 50% 100%; }
+.lg-looks label:last-child:hover svg, .lg-looks label:last-child:has(:checked) svg { scale: 1.12; }
+
+@media (max-width: 900px) {
+  .lg form { width: auto; margin: 0 24px; justify-content: flex-end; padding: 340px 0 40px; }
+  .lg-brand { position: static; }
+  .lg h1 { font-size: 36px; }
+  .lg-looks { right: 16px; top: 16px; }
+  .lg-looks label { width: 48px; }
+  .lg-looks span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lg-flat { left: 50%; top: 0; width: 700px; }
+}
+@media (min-width: 560px) and (max-width: 900px) {
+  .lg form { width: 440px; margin: 0 auto; justify-content: center; }
+}
+@media (max-width: 900px) and (max-height: 760px) {
+  .lg form { padding: 170px 0 28px; gap: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lg, .lg *, .lg *::before { transition: none !important; }
+}

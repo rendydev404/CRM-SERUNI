@@ -1,0 +1,49 @@
+[package]
+name = "crm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "CRM Seruni: impor pelanggan toko online dan pesan WhatsApp pertama"
+publish = false
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.6.0"
+axum = { version = "0.8.9", features = ["macros", "multipart"] }
+calamine = { version = "0.41", features = ["chrono"] }
+chrono = { version = "0.4", features = ["serde"] }
+csv = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hex = "0.4"
+hmac = "0.13"
+mime_guess = "2"
+rand = "0.9"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+rust-embed = "8"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "macros", "migrate", "uuid", "chrono", "json"] }
+thiserror = "2"
+tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+tower-http = { version = "0.6.8", features = ["trace", "catch-panic", "compression-gzip", "compression-br", "set-header", "timeout"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ts-rs = { version = "12.0.1", features = ["chrono-impl", "serde-json-impl"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+
+[dev-dependencies]
+rust_xlsxwriter = "0.107"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.dev]
+debug = 0
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

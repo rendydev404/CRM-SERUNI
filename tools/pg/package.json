@@ -1,0 +1,1 @@
+{"name":"pg-lokal","private":true,"dependencies":{"@embedded-postgres/windows-x64":"18.7.0-beta.19","pg":"^8.23.1"}}

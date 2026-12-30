@@ -1,0 +1,3 @@
+# Versi yang baru terbit kurang dari 24 jam ditolak, bukan dikecualikan diam-diam.
+minimumReleaseAge: 1440
+minimumReleaseAgeStrict: true

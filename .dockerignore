@@ -1,0 +1,10 @@
+*
+!.cargo
+!Cargo.toml
+!Cargo.lock
+!migrations
+!src
+!web
+web/node_modules
+web/dist
+web/.vite
