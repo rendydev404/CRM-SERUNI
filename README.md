@@ -41,7 +41,7 @@ Percakapan nomor resmi disalin dari mesin ChatGerCep Seruni, dan balasan admin d
 
 ## Server produksi
 
-Belum dipasang. Rancangannya: `deploy/compose.yml` di `/opt/crm-seruni` di server yang sama dengan ERP, di belakang Traefik milik Coolify, dengan alamat crm.seruniofficial.com. Database ERP dijangkau lewat jaringan docker `coolify`, jadi tidak perlu dibuka ke internet. Tiap push ke `main` membangun image `ghcr.io/rendydev404/crm-seruni`; memasangnya di server:
+https://crm.seruniofficial.com. `deploy/compose.yml` terpasang di `/opt/crm-seruni` di server yang sama dengan ERP, di belakang Traefik milik Coolify. Database ERP dijangkau lewat jaringan docker `coolify`, jadi tidak perlu dibuka ke internet. Tiap push ke `main` membangun image `ghcr.io/rendydev404/crm-seruni`; memasangnya di server:
 
 ```sh
 cd /opt/crm-seruni && docker compose pull crm-seruni && docker compose up -d
