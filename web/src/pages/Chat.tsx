@@ -1,29 +1,72 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, Bot, BotOff, Check, CheckCheck, CircleAlert, ContactRound, Hand, SendHorizontal, SlidersHorizontal, UserRound } from 'lucide-react'
-import { Fragment, lazy, type ReactNode, Suspense, useState } from 'react'
+import { ArrowLeft, Bot, BotOff, ContactRound, Hand, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { Fragment, lazy, Suspense, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/api/client'
 import { useMe } from '@/api/me'
-import type { ChatMessage } from '@/api/types/ChatMessage'
 import type { ChatPage } from '@/api/types/ChatPage'
 import type { ChatRow } from '@/api/types/ChatRow'
+import type { ChatTabs } from '@/api/types/ChatTabs'
 import type { ChatThread } from '@/api/types/ChatThread'
 import { angka, isoDate, jam, rp, tgl, tglPendek, today } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { chatRoute } from '@/router'
-import { Button, Chip, cx, Empty, ErrorBox, Skeleton, Textarea } from '@/ui'
+import { Button, Chip, cx, Empty, ErrorBox, Skeleton } from '@/ui'
+import { BrandLogo, CHANNEL, type Channel } from '@/ui/brands'
 import { Search } from '@/ui/Search'
+import { Bubble, Tick, when, WHO, WriteBox } from './chat/parts'
+import { ShopList, ShopThreadView } from './chat/Shop'
 
 /** Dimuat hanya saat aturan sebuah kontak dibuka. */
 const ContactForm = lazy(() => import('./Contacts').then((m) => ({ default: m.ContactForm })))
 
 /** Pesan baru dikabari server saat itu juga. Bertanya berkala hanya cadangan, dan baru sering bila sambungannya putus. */
 const useEvery = () => (useLive() ? 60_000 : 5_000)
-const WHO: Record<string, string> = { ai: 'AI', admin: 'Admin', crm: 'Pesan otomatis' }
-const LABEL: Record<string, string> = { ai: 'AI ChatGerCep', admin: 'Admin', crm: 'Pesan otomatis dari CRM' }
-
 export default function Chat() {
+  const s = chatRoute.useSearch()
+  const every = useEvery()
+  const tabs = useQuery({ queryKey: ['chat-tabs'], queryFn: ({ signal }) => api.get<ChatTabs>('/chat-tabs', undefined, signal), refetchInterval: every }).data
+  const now: Channel = s.ch ?? 'whatsapp'
+  return (
+    <div className="card grid h-[calc(100dvh-68px-2rem-var(--dock))] min-h-96 overflow-hidden sm:h-[calc(100dvh-68px-3rem-var(--dock))] lg:grid-cols-[22.5rem_1fr]">
+      <section aria-label="Daftar chat" data-tour="chat-list" className={cx('flex min-h-0 min-w-0 flex-col lg:border-r', !!s.id && 'max-lg:hidden')}>
+        <div className="flex items-center justify-between gap-3 px-4 pt-4">
+          <h1 className="text-[19px]">Chat</h1>
+          <Link to={s.ch ? '/chat/ai' : '/chat/kontak'} className="btn btn-sm">
+            {s.ch ? <Sparkles size={15} /> : <ContactRound size={15} />} {s.ch ? 'Pengetahuan AI' : 'Kontak'}
+          </Link>
+        </div>
+        <nav aria-label="Aplikasi" className="channels mt-3">
+          {(['whatsapp', 'shopee', 'tiktok'] as const).map((c) => (
+            <Link key={c} to="/chat" search={{ ch: c === 'whatsapp' ? undefined : c }} data-on={c === now} aria-current={c === now ? 'page' : undefined}>
+              <BrandLogo channel={c} /> {CHANNEL[c]}
+              {!!tabs?.[c] && (
+                <span className="num" title={`${angka(tabs[c])} perlu dibalas`}>
+                  {tabs[c] > 99 ? '99+' : tabs[c]}
+                </span>
+              )}
+            </Link>
+          ))}
+        </nav>
+        {s.ch ? <ShopList key={s.ch} channel={s.ch} every={every} /> : <WaList />}
+      </section>
+      {s.id ? (
+        s.ch ? (
+          <ShopThreadView key={s.id} id={s.id} every={every} />
+        ) : (
+          <Thread key={s.id} id={s.id} />
+        )
+      ) : (
+        <div data-tour="chat-room" className="grid place-items-center p-6 text-center text-muted max-lg:hidden">
+          <p>Pilih satu chat untuk membaca percakapannya.</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function WaList() {
   const s = chatRoute.useSearch()
   const go = chatRoute.useNavigate()
   const [limit, setLimit] = useState(30)
@@ -36,15 +79,8 @@ export default function Chat() {
   })
   const d = q.data
   return (
-    <div className="card grid h-[calc(100dvh-68px-2rem-var(--dock))] min-h-96 overflow-hidden sm:h-[calc(100dvh-68px-3rem-var(--dock))] lg:grid-cols-[21rem_1fr]">
-      <section aria-label="Daftar chat" data-tour="chat-list" className={cx('flex min-h-0 min-w-0 flex-col lg:border-r', !!s.id && 'max-lg:hidden')}>
+    <>
         <div className="grid gap-3 p-4 pb-3">
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="text-[19px]">Chat</h1>
-            <Link to="/chat/kontak" className="btn btn-sm">
-              <ContactRound size={15} /> Kontak
-            </Link>
-          </div>
           <div className="flex">
             <Search full value={s.q} label="Cari nama atau nomor HP" onChange={(v) => go({ search: { ...s, q: v }, replace: true })} />
           </div>
@@ -106,38 +142,9 @@ export default function Chat() {
             </ul>
           )}
         </div>
-      </section>
-      {s.id ? (
-        <Thread key={s.id} id={s.id} />
-      ) : (
-        <div data-tour="chat-room" className="grid place-items-center p-6 text-center text-muted max-lg:hidden">
-          <p>Pilih satu chat untuk membaca percakapannya.</p>
-        </div>
-      )}
-    </div>
+    </>
   )
 }
-
-/** Tanda seperti di WhatsApp: satu centang terkirim, dua centang sampai, dua centang biru dibaca. */
-const TICK: Record<string, [typeof Check, string, string]> = {
-  sent: [Check, 'Terkirim', ''],
-  delivered: [CheckCheck, 'Sampai', ''],
-  read: [CheckCheck, 'Dibaca', 'text-brand-ink'],
-  failed: [CircleAlert, 'Gagal', 'text-bad'],
-}
-function Tick({ status, bare }: { status: string | null; bare?: boolean }) {
-  const t = TICK[status ?? '']
-  if (!t) return null
-  const [Icon, label, color] = t
-  return (
-    <span className={cx('inline-flex shrink-0 items-center gap-1', color)} title={bare ? label : undefined}>
-      <Icon size={bare ? 15 : 14} strokeWidth={2.2} role={bare ? 'img' : undefined} aria-label={bare ? label : undefined} aria-hidden={bare ? undefined : true} />
-      {!bare && label}
-    </span>
-  )
-}
-
-const when = (at: string) => (isoDate(at) === today() ? jam(at) : tglPendek(isoDate(at)))
 
 function Thread({ id }: { id: number }) {
   const s = chatRoute.useSearch()
@@ -210,41 +217,6 @@ function Thread({ id }: { id: number }) {
   )
 }
 
-function Bubble({ m, sending }: { m: ChatMessage; sending?: boolean }) {
-  const mine = m.by !== 'customer'
-  const admin = m.by === 'admin'
-  return (
-    <div className={cx('max-w-[85%] sm:max-w-[72%]', mine ? 'justify-self-end' : 'justify-self-start')}>
-      {admin ? (
-        <p className="by-admin mb-1 ml-auto flex w-fit items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] font-bold">
-          <UserRound size={13} strokeWidth={2.6} aria-hidden /> {LABEL.admin}
-        </p>
-      ) : (
-        mine && <p className="mb-0.5 text-right text-[12px] font-semibold text-muted">{m.by === 'ai' && m.template ? 'Pesan otomatis' : LABEL[m.by]}</p>
-      )}
-      <div className={cx('rounded-xl px-3.5 py-2', mine ? 'rounded-br-sm' : 'rounded-bl-sm', admin ? 'by-admin' : mine ? 'bg-soft' : 'bg-card', sending && 'opacity-60')}>
-        <p className="whitespace-pre-line [overflow-wrap:anywhere]">{linked(m.text)}</p>
-        <p className="num mt-0.5 flex items-center justify-end gap-2 text-[11.5px] text-muted">
-          {sending ? 'Mengirim…' : jam(m.at)}
-          <Tick status={m.status} />
-        </p>
-      </div>
-      {m.error && <p className="mt-0.5 text-right text-[12.5px] font-medium text-bad">Tidak terkirim. {m.error}</p>}
-    </div>
-  )
-}
-/** Alamat web di dalam pesan bisa dibuka. Tanda baca di ujungnya bukan bagian dari alamat. */
-const linked = (text: string): ReactNode[] =>
-  text.split(/(https?:\/\/[^\s<>"]+[^\s<>".,!?;:)\]])/g).map((t, i) =>
-    i % 2 ? (
-      <a key={i} href={t} target="_blank" rel="noopener noreferrer" className="link underline underline-offset-2">
-        {t}
-      </a>
-    ) : (
-      t
-    ),
-  )
-
 function Ai({ chat }: { chat: ChatRow }) {
   const on = chat.ai === 'on'
   const [open, setOpen] = useState(false)
@@ -284,59 +256,18 @@ function Ai({ chat }: { chat: ChatRow }) {
   )
 }
 
-/** Tulisan yang belum dikirim tetap ada saat berpindah chat. */
-const drafts = new Map<number, string>()
-
 function Composer({ id, until, replied, ai, busy, send }: { id: number; until: string | null; replied: boolean; ai: string; busy: boolean; send: (text: string, failed: () => void) => void }) {
   const admin = useMe().role === 'admin'
-  const [text, setText] = useState(drafts.get(id) ?? '')
-  const write = (v: string) => (drafts.set(id, v), setText(v))
   if (!until)
     return (
       <p className="border-t px-4 py-3.5 text-[13.5px] text-muted sm:px-5">
         {replied ? 'Sudah lebih dari 24 jam sejak customer terakhir chat, jadi WhatsApp tidak menerima balasan biasa.' : 'Customer ini belum pernah membalas, jadi WhatsApp belum menerima balasan biasa.'} Kotak balas muncul begitu customer mengirim pesan.
       </p>
     )
-  const submit = () => {
-    const t = text.trim()
-    if (!t || busy) return
-    write('')
-    // Gagal: tulisannya dikembalikan, kecuali sudah mulai menulis yang baru.
-    send(t, () => !drafts.get(id) && write(t))
-  }
   return (
-    <form
-      className="border-t p-3 sm:px-5"
-      onSubmit={(e) => {
-        e.preventDefault()
-        submit()
-      }}
-    >
-      <div className="flex items-end gap-2">
-        <Textarea
-          aria-label="Tulis balasan"
-          placeholder="Tulis balasan"
-          rows={1}
-          maxLength={4000}
-          className="field-sizing-content max-h-36 min-h-11 resize-none py-2.5"
-          value={text}
-          onChange={(e) => write(e.target.value)}
-          onKeyDown={(e) => {
-            // Di HP, Enter tetap membuat baris baru.
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) {
-              e.preventDefault()
-              submit()
-            }
-          }}
-        />
-        <Button type="submit" tone="main" className="h-11" disabled={!text.trim()} busy={busy}>
-          <SendHorizontal size={17} /> Kirim
-        </Button>
-      </div>
-      <p className="mt-1.5 text-[12.5px] text-muted">
-        Dikirim dari nomor resmi Seruni, bisa sampai {isoDate(until) === today() ? '' : `${tglPendek(isoDate(until))}, `}pukul {jam(until)}.{ai === 'on' && ' AI berhenti dulu di chat ini setelah Anda membalas.'}
-        {admin && ai === 'muted' && ' Chat ini dibisukan penyaring ChatGerCep.'}
-      </p>
-    </form>
+    <WriteBox id={`wa${id}`} max={4000} busy={busy} send={send}>
+      Dikirim dari nomor resmi Seruni, bisa sampai {isoDate(until) === today() ? '' : `${tglPendek(isoDate(until))}, `}pukul {jam(until)}.{ai === 'on' && ' AI berhenti dulu di chat ini setelah Anda membalas.'}
+      {admin && ai === 'muted' && ' Chat ini dibisukan penyaring ChatGerCep.'}
+    </WriteBox>
   )
 }

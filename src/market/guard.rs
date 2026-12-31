@@ -1,0 +1,191 @@
+//! Pagar jawaban AI. Semuanya aturan pasti, bukan penilaian AI: yang tidak lolos tidak pernah terkirim.
+use super::shopee::Model;
+
+/// Satu produk seperti yang diberikan ke AI.
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
+pub struct Product {
+    pub item_id: String,
+    pub name: String,
+    pub description: String,
+    pub price: i64,
+    pub stock: i32,
+    #[sqlx(json)]
+    pub models: Vec<Model>,
+    pub url: String,
+}
+impl Product {
+    /// "Seruni - Lip Serum" dari "Seruni - Lip Serum - Membantu Melembabkan Bibir [ 1 Pcs ]".
+    pub fn short(&self) -> String {
+        let pcs = self.name.rfind('[').filter(|i| self.name[*i..].to_lowercase().contains("pcs")).map(|i| self.name[i..].replace(' ', "")).unwrap_or_default();
+        let name = self.name.replace('–', "-");
+        let cut = ["Membantu", "Untuk Membantu", "Untuk Mencerahkan", "Untuk Menyamarkan", "Mencerahkan dan", "Menyamarkan"].iter().filter_map(|w| name.find(w)).filter(|i| *i > 12).min().unwrap_or(name.len());
+        let short = name[..cut].trim().trim_end_matches(['-', ',', '&']).trim().to_string();
+        if pcs.is_empty() || short.contains('[') && short.to_lowercase().contains("pcs") { short } else { format!("{short} {pcs}") }
+    }
+    fn prices(&self) -> impl Iterator<Item = i64> + '_ {
+        self.models.iter().map(|m| m.price).chain([self.price])
+    }
+    /// (tidak boleh untuk ibu hamil, tidak boleh untuk ibu menyusui), dari nama dan deskripsinya sendiri.
+    pub fn unsafe_for(&self) -> (bool, bool) {
+        let name = self.name.to_lowercase();
+        let has = |w: &str| name.contains(w);
+        // Larangan yang ditulis di deskripsi selalu berlaku, juga untuk produk baru yang belum ada di daftar.
+        // Catatan tentang alpha arbutin juga ditulis di produk yang tidak memuatnya, sebagai saran memilih bahan lain.
+        let arbutin = has("alpha ar") || has("alpha air");
+        let banned = |who: &str| self.description.to_lowercase().split(['\n', '.']).any(|l| l.contains(who) && (arbutin || !l.contains("alpha arbutin")) && ["tidak disarankan", "tidak direkomendasikan", "tidak boleh", "tidak aman", "jangan"].iter().any(|w| l.contains(w)));
+        let both = has("next level") && (has("night") || !has("day cream")) || arbutin || has("acne off") || has("see you acne") || has("hi glow");
+        let pregnant = both || has("retinol") || has("level up") || has("calm balance") || banned("hamil") || banned("bumil");
+        (pregnant, both || banned("menyusui") || banned("menyesui") || banned("menysui") || banned("busui"))
+    }
+}
+
+fn has_word(text: &str, words: &[&str]) -> bool {
+    let t = text.to_lowercase();
+    t.split(|c: char| !c.is_alphanumeric()).any(|w| words.contains(&w))
+}
+pub fn about_pregnancy(t: &str) -> bool {
+    has_word(t, &["hamil", "bumil", "promil", "kehamilan", "ibuhamil", "hamidun"])
+}
+pub fn about_nursing(t: &str) -> bool {
+    has_word(t, &["busui", "menyusui", "asi", "menyusuin"])
+}
+
+/// Urusan yang selalu ditangani orang. Hasilnya sebabnya.
+pub fn needs_human(text: &str) -> Option<&'static str> {
+    let t = text.to_lowercase();
+    let any = |words: &[&str]| words.iter().any(|w| t.contains(w));
+    if any(&["refund", "retur", "komplain", "pengembalian", "kembalikan", "kembaliin", "salah kirim", "barang kurang", "kurang satu", "kurang 1", "rusak", "bocor", "pecah", "tumpah", "penyok", "segel", "tidak sesuai", "ga sesuai", "gak sesuai", "uang saya", "penipu", "lapor"]) {
+        Some("Komplain atau pengembalian barang")
+    } else if any(&["batalkan", "batalin", "dibatal", "cancel", "ganti alamat", "ubah alamat", "salah alamat", "tukar"]) {
+        Some("Pembatalan atau perubahan pesanan")
+    } else if any(&["gatal", "perih", "bengkak", "alergi", "iritasi", "melepuh", "bernanah", "breakout", "break out", "makin parah", "tambah parah", "makin banyak jerawat", "kemerahan", "terbakar", "panas di wajah", "dokter"]) {
+        Some("Reaksi kulit atau urusan medis")
+    } else if any(&["mau bicara admin", "bicara dengan admin", "admin asli", "bukan bot", "ini bot", "ini robot"]) {
+        Some("Minta dilayani orang")
+    } else {
+        None
+    }
+}
+
+/// Semua nominal uang di teks: "Rp99.000", "99rb", "Rp 1,2 juta".
+pub fn amounts(text: &str) -> Vec<i64> {
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    let (mut out, mut i) = (vec![], 0);
+    while i < t.len() {
+        if !t[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let from = i;
+        while i < t.len() && (t[i].is_ascii_digit() || matches!(t[i], '.' | ',') && t.get(i + 1).is_some_and(char::is_ascii_digit)) {
+            i += 1;
+        }
+        let raw: String = t[from..i].iter().collect();
+        let after: String = t[i..].iter().skip_while(|c| **c == ' ').take_while(|c| c.is_alphabetic()).collect();
+        let before: String = t[..from].iter().rev().skip_while(|c| **c == ' ' || **c == '.').take(2).collect();
+        let scale = match after.as_str() { "rb" | "ribu" | "k" => 1_000.0, "jt" | "juta" => 1_000_000.0, _ => 0.0 };
+        if scale > 0.0 {
+            out.extend(raw.replace(',', ".").parse::<f64>().ok().map(|n| (n * scale).round() as i64));
+        } else if before == "pr" {
+            out.extend(raw.replace(['.', ','], "").parse::<i64>());
+        }
+    }
+    out
+}
+
+/// Sebab jawaban ini tidak boleh dikirim. Kosong = lolos.
+/// `about`: produk yang disebut AI. `asked`: pertanyaan pembeli yang belum dijawab. `orders`: nilai pesanan pembeli ini.
+pub fn check(reply: &str, about: &[&Product], asked: &str, orders: &[i64]) -> Vec<String> {
+    let (mut bad, t) = (vec![], reply.to_lowercase());
+    let n = reply.chars().count();
+    if n < 2 || n > 900 {
+        bad.push("Panjang balasan harus 2 sampai 900 huruf.".into());
+    }
+    for a in amounts(reply) {
+        // Total beberapa barang boleh disebut hanya bila sama dengan harga produk atau nilai pesanannya.
+        if !about.iter().any(|p| p.prices().any(|x| x == a)) && !orders.contains(&a) {
+            bad.push(format!("Nominal Rp{a} tidak ada di harga produk yang kamu sebut di `produk`. Pakai harga persis dari data."));
+        }
+    }
+    if (t.contains("ready") || t.contains("tersedia") || t.contains("masih ada")) && !["tidak ready", "belum ready", "tidak tersedia", "belum tersedia", "kosong", "habis"].iter().any(|w| t.contains(w)) {
+        bad.extend(about.iter().filter(|p| p.stock <= 0).map(|p| format!("{} sedang habis, jangan ditulis ready.", p.short())));
+    }
+    if ["whatsapp", "telegram", "instagram", "tokopedia", "lazada", "transfer", "rekening", "dm kami", "no wa", "nomor wa"].iter().any(|w| t.contains(w)) || has_word(&t, &["wa", "tiktok", "ig"]) {
+        bad.push("Jangan mengarahkan pembeli ke luar aplikasi ini atau menyebut aplikasi lain.".into());
+    }
+    if t.split_whitespace().any(|w| (w.contains("http") || w.contains("www.") || w.contains(".com") || w.contains(".id/")) && !about.iter().any(|p| !p.url.is_empty() && w.contains(&p.url.to_lowercase()))) {
+        bad.push("Tautan hanya boleh tautan produk dari data.".into());
+    }
+    if reply.chars().collect::<Vec<_>>().windows(9).any(|w| w.iter().all(char::is_ascii_digit)) {
+        bad.push("Jangan menulis nomor panjang.".into());
+    }
+    if ["menyembuhkan", "sembuh total", "dijamin", "pasti hilang", "pasti cerah", "pasti putih", "permanen", "100%", "tanpa efek samping", "instan", "obat jerawat", "sebagai ai", "saya ai", "language model", "system prompt"].iter().any(|w| t.contains(w)) {
+        bad.push("Ada janji hasil, klaim obat, atau menyebut diri AI. Tulis seperlunya: \"membantu\".".into());
+    }
+    let both = format!("{asked} {reply}");
+    let (pregnant, nursing) = (about_pregnancy(&both), about_nursing(&both));
+    if pregnant || nursing {
+        let warns = ["tidak bisa", "tidak boleh", "jangan", "belum bisa", "belum boleh", "tidak disarankan", "kecuali", "hindari", "tidak aman", "tidak dianjurkan"].iter().any(|w| t.contains(w));
+        for p in about {
+            let (no_pregnant, no_nursing) = p.unsafe_for();
+            if (pregnant && no_pregnant || nursing && no_nursing) && !warns {
+                bad.push(format!("{} TIDAK boleh untuk {}. Katakan tidak boleh, dan tawarkan yang lain.", p.short(), if pregnant && no_pregnant { "ibu hamil" } else { "ibu menyusui" }));
+            }
+        }
+        if t.contains("semua produk") && !t.contains("kecuali") {
+            bad.push("Jangan bilang semua produk aman untuk ibu hamil atau menyusui tanpa menyebut kecualinya.".into());
+        }
+    }
+    bad
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn p(name: &str, price: i64, stock: i32, description: &str) -> Product {
+        Product { item_id: "1".into(), name: name.into(), description: description.into(), price, stock, url: "https://shopee.co.id/product/1/1".into(), ..Default::default() }
+    }
+    #[test]
+    fn nominal_di_teks() {
+        assert_eq!(amounts("Harganya Rp99.000 ya, atau 2 pcs 149rb. Isi 10 gram, 1,2 juta"), [99_000, 149_000, 1_200_000]);
+        assert_eq!(amounts("dipakai 2-3x seminggu, Rp 57.203,"), [57_203]);
+    }
+    #[test]
+    fn harga_dan_stok_harus_benar() {
+        let day = p("Seruni – Double Exclusive Day Cream – Membantu Mencerahkan Wajah [ 2 Pcs ]", 99_000, 470, "");
+        assert!(check("Ready ya bunda, harganya Rp99.000🥰", &[&day], "", &[]).is_empty());
+        assert_eq!(check("Ready ya bunda, harganya Rp89.000🥰", &[&day], "", &[]).len(), 1);
+        assert_eq!(check("Masih ready bunda🥰", &[&p("Face Mist", 1, 0, "")], "", &[]).len(), 1);
+        assert!(check("Mohon maaf sedang habis bunda, belum ready🥰", &[&p("Face Mist", 1, 0, "")], "", &[]).is_empty());
+        assert_eq!(day.short(), "Seruni - Double Exclusive Day Cream [2Pcs]");
+    }
+    #[test]
+    fn ibu_hamil_dan_menyusui() {
+        let retinol = p("Seruni - Whitening Cream With Retinol - Untuk Membantu", 64_000, 9, "");
+        assert_eq!(retinol.unsafe_for(), (true, false));
+        assert_eq!(check("Aman bunda, boleh dipakai🥰", &[&retinol], "aman untuk bumil?", &[]).len(), 1);
+        assert!(check("Aman untuk busui bunda🥰", &[&retinol], "busui boleh?", &[]).is_empty());
+        assert!(check("Mohon maaf, tidak bisa untuk bumil ya bunda🥰", &[&retinol], "aku hamil", &[]).is_empty());
+        // Produk baru yang larangannya hanya tertulis di deskripsinya.
+        assert_eq!(p("Seruni - Produk Baru", 1, 1, "Perhatian: tidak disarankan untuk dipakai anak dibawah 3 tahun dan ibu hamil").unsafe_for(), (true, false));
+        assert_eq!(p("Seruni - Crystal Whitening Powder - Alpha Arbutin 4% - 10 Gram", 1, 1, "").unsafe_for(), (true, true));
+        assert_eq!(p("Seruni - Exclusive Day Cream", 1, 1, "Aman untuk Bumil dan Busui.").unsafe_for(), (false, false));
+        assert_eq!(p("Seruni – Paket Next Level Glowing", 1, 1, "").unsafe_for(), (true, true));
+        assert_eq!(p("Seruni - Double Day Cream Next Level Glowing", 1, 1, "").unsafe_for(), (false, false));
+        assert_eq!(p("Seruni - Powder Niacinamide 7%", 1, 1, "Alpha Arbutin tidak direkomendasikan untuk ibu hamil dan menyusui").unsafe_for(), (false, false));
+        assert_eq!(check("Semua produk aman bunda🥰", &[], "bumil aman?", &[]).len(), 1);
+    }
+    #[test]
+    fn keluar_aplikasi_dan_janji() {
+        for s in ["Chat WA kami ya bunda", "Pesan di whatsapp bunda", "Buka www.toko.com bunda", "Hubungi 081234567890 bunda", "Dijamin putih bunda", "Transfer dulu ya bunda"] {
+            assert!(!check(s, &[], "", &[]).is_empty(), "{s}");
+        }
+        assert!(check("Boleh bunda, dipakai pagi dan malam ya🥰", &[], "", &[]).is_empty());
+    }
+    #[test]
+    fn dioper_ke_orang() {
+        for (s, yes) in [("botolnya bocor kak", true), ("mau refund", true), ("muka aku jadi gatal", true), ("bisa batalin pesanan?", true), ("ready kak?", false), ("cocok untuk kulit kering?", false)] {
+            assert_eq!(needs_human(s).is_some(), yes, "{s}");
+        }
+    }
+}

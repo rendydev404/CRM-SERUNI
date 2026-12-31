@@ -19,6 +19,16 @@ services:
       CHATGERCEP_KEY: ${CHATGERCEP_KEY:-}
       CHATGERCEP_NOMOR: ${CHATGERCEP_NOMOR:-}
       ERP_DATABASE_URL: ${ERP_DATABASE_URL:-}
+      ERP_APP_KEY: ${ERP_APP_KEY:-}
+      SHOPEE_PARTNER_ID: ${SHOPEE_PARTNER_ID:-}
+      SHOPEE_PARTNER_KEY: ${SHOPEE_PARTNER_KEY:-}
+      TIKTOK_APP_KEY: ${TIKTOK_APP_KEY:-}
+      TIKTOK_APP_SECRET: ${TIKTOK_APP_SECRET:-}
+      TIKTOK2_APP_KEY: ${TIKTOK2_APP_KEY:-}
+      TIKTOK2_APP_SECRET: ${TIKTOK2_APP_SECRET:-}
+      AI_URL: ${AI_URL:-}
+      AI_KEY: ${AI_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
     networks: [dalam, coolify]
     mem_limit: 512m
     logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }

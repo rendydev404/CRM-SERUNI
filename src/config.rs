@@ -12,6 +12,38 @@ pub struct Config {
     pub chat: Option<ChatGercep>,
     /// postgres://… akun baca-saja (deploy/erp-akses.sql) di database ERP. Kosong = data hanya dari impor berkas.
     pub erp_url: Option<String>,
+    /// Kunci aplikasi toko online, sama dengan yang dipakai ERP. Kosong = tab Shopee dan TikTok belum tersambung.
+    pub market: Option<Market>,
+    pub ai: Option<Ai>,
+}
+
+#[derive(Clone)]
+pub struct Market {
+    /// APP_KEY milik ERP: membuka token toko yang disimpannya terenkripsi.
+    pub erp_key: String,
+    pub shopee: Option<ShopeeApp>,
+    /// Aplikasi TikTok menurut slotnya di ERP (1 dan 2): token hanya sah untuk aplikasi penerbitnya.
+    pub tiktok: Vec<(i32, TiktokApp)>,
+}
+#[derive(Clone)]
+pub struct ShopeeApp {
+    pub base: String,
+    pub id: String,
+    pub key: String,
+}
+#[derive(Clone)]
+pub struct TiktokApp {
+    pub base: String,
+    pub key: String,
+    pub secret: String,
+}
+/// 9Router atau layanan lain yang kompatibel dengan OpenAI.
+#[derive(Clone)]
+pub struct Ai {
+    pub base: String,
+    pub key: String,
+    /// Yang di depan dicoba lebih dulu.
+    pub models: Vec<String>,
 }
 
 /// Mesin ChatGerCep Seruni, yang AI-nya menjawab balasan di nomor resmi. Tanpa ini layar Chat kosong.
@@ -87,6 +119,16 @@ impl Config {
                 _ => None,
             },
             erp_url: opt("ERP_DATABASE_URL"),
+            market: opt("ERP_APP_KEY").map(|erp_key| Market {
+                erp_key,
+                shopee: opt("SHOPEE_PARTNER_ID").zip(opt("SHOPEE_PARTNER_KEY")).map(|(id, key)| ShopeeApp { base: opt("SHOPEE_URL").unwrap_or_else(|| "https://partner.shopeemobile.com".into()), id, key }),
+                tiktok: [(1, "TIKTOK_APP_KEY", "TIKTOK_APP_SECRET"), (2, "TIKTOK2_APP_KEY", "TIKTOK2_APP_SECRET")].into_iter()
+                    .filter_map(|(slot, k, s)| Some((slot, TiktokApp { base: opt("TIKTOK_URL").unwrap_or_else(|| "https://open-api.tiktokglobalshop.com".into()), key: opt(k)?, secret: opt(s)? }))).collect(),
+            }),
+            ai: opt("AI_URL").zip(opt("AI_KEY")).map(|(base, key)| Ai {
+                base: base.trim_end_matches('/').to_string(), key,
+                models: opt("AI_MODEL").unwrap_or_else(|| "ag/gemini-4-hydrogen,cx/gpt-5.6-luna".into()).split(',').map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect(),
+            }),
         })
     }
 
@@ -100,6 +142,8 @@ impl Config {
             wa_webhook_secret: Some("rahasia-uji".into()),
             chat: None,
             erp_url: None,
+            market: None,
+            ai: None,
         }
     }
 }

@@ -1,4 +1,4 @@
-use crm::{MIGRATOR, app, auth, chat, config, erp, state::AppState, wa};
+use crm::{MIGRATOR, app, auth, chat, config, erp, market, state::AppState, wa};
 use std::net::SocketAddr;
 
 fn main() -> anyhow::Result<()> {
@@ -25,6 +25,7 @@ async fn run() -> anyhow::Result<()> {
     tokio::spawn(wa::worker(st.clone()));
     tokio::spawn(chat::worker(st.clone()));
     tokio::spawn(erp::worker(st.clone()));
+    tokio::spawn(market::sync::worker(st.clone()));
     let bind = st.cfg.bind.clone();
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!("CRM Seruni siap di {}", st.cfg.public_url);

@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod auth;
 pub mod cache;
 pub mod channel;
@@ -11,6 +12,7 @@ pub mod error;
 pub mod home;
 pub mod imports;
 pub mod live;
+pub mod market;
 pub mod outbox;
 pub mod period;
 pub mod phone;
@@ -36,7 +38,7 @@ async fn health(State(st): State<AppState>) -> Result<&'static str, StatusCode> 
 pub fn app(st: AppState) -> Router {
     let set = |name, value| SetResponseHeaderLayer::if_not_present(name, HeaderValue::from_static(value));
     let api = Router::new()
-        .merge(auth::router()).merge(home::router()).merge(customers::router()).merge(imports::router()).merge(wa::router()).merge(templates::router()).merge(chat::router()).merge(contacts::router()).merge(rules::router()).merge(erp::router()).merge(search::router()).merge(live::router())
+        .merge(auth::router()).merge(home::router()).merge(customers::router()).merge(imports::router()).merge(wa::router()).merge(templates::router()).merge(chat::router()).merge(market::api::router()).merge(contacts::router()).merge(rules::router()).merge(erp::router()).merge(search::router()).merge(live::router())
         .fallback(|| async { error::AppError::NotFound })
         .layer(middleware::from_fn(auth::same_site))
         .layer(DefaultBodyLimit::max(2 << 20))

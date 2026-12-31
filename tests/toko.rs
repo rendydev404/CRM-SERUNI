@@ -1,0 +1,196 @@
+//! Chat toko dari ujung ke ujung, dengan Shopee dan AI tiruan di komputer ini.
+use axum::{Json, Router, extract::{Query, State}, http::HeaderMap, routing::{get, post}};
+use crm::{config::{Ai, Config, Market, ShopeeApp, TiktokApp}, market::sync::{ACK, Memory, round}, state::AppState};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::{collections::{HashMap, VecDeque}, sync::{Arc, Mutex}};
+
+#[derive(Default)]
+struct World {
+    /// (percakapan, id pesan, dari pembeli, sumber, teks, detik)
+    messages: Vec<(u64, u64, bool, &'static str, String, i64)>,
+    price: i64,
+    sent: Vec<String>,
+    /// Jawaban AI berurutan. Pemeriksa kedua selalu setuju kecuali `strict`.
+    answers: VecDeque<Value>,
+    asked: Vec<String>,
+    strict: bool,
+    down: bool,
+    calls: usize,
+    /// Dijalankan saat AI ditanya: mengubah harga atau menyelipkan balasan admin.
+    during: Option<fn(&mut World)>,
+}
+type W = Arc<Mutex<World>>;
+const NOW: fn() -> i64 = || chrono::Utc::now().timestamp();
+
+async fn conversations(State(w): State<W>) -> Json<Value> {
+    let w = w.lock().unwrap();
+    let mut last: HashMap<u64, &(u64, u64, bool, &str, String, i64)> = HashMap::new();
+    for m in &w.messages { last.insert(m.0, m); }
+    let list: Vec<Value> = last.values().map(|m| json!({"conversation_id": m.0.to_string(), "to_id": m.0 + 9000, "to_name": format!("pembeli{}", m.0), "latest_message_id": m.1.to_string(), "last_message_timestamp": m.5 * 1_000_000_000})).collect();
+    Json(json!({"error": "", "response": {"conversations": list, "page_result": {"more": false}}}))
+}
+async fn messages(State(w): State<W>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+    let id: u64 = q["conversation_id"].parse().unwrap();
+    let list: Vec<Value> = w.lock().unwrap().messages.iter().filter(|m| m.0 == id).map(|m| json!({"message_id": m.1.to_string(), "from_id": if m.2 { id + 9000 } else { 1 }, "message_type": "text", "source": m.3, "content": {"text": m.4}, "created_timestamp": m.5})).collect();
+    Json(json!({"error": "", "response": {"messages": list}}))
+}
+async fn send(State(w): State<W>, Json(b): Json<Value>) -> Json<Value> {
+    let mut w = w.lock().unwrap();
+    let (text, id) = (b["content"]["text"].as_str().unwrap().to_string(), 500 + w.sent.len() as u64);
+    w.sent.push(text.clone());
+    w.messages.push((b["to_id"].as_u64().unwrap() - 9000, id, false, "openapi", text, NOW()));
+    Json(json!({"error": "", "response": {"message_id": id.to_string()}}))
+}
+async fn item_list() -> Json<Value> {
+    Json(json!({"error": "", "response": {"item": [{"item_id": 11, "update_time": 1}, {"item_id": 12, "update_time": 1}], "has_next_page": false}}))
+}
+async fn items(State(w): State<W>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+    let price = w.lock().unwrap().price;
+    let all = [(11, "Seruni - Exclusive Day Cream - Membantu Mencerahkan", price, 8), (12, "Seruni - Whitening Cream With Retinol - Untuk Membantu", 64_000, 3)];
+    let list: Vec<Value> = all.iter().filter(|i| q["item_id_list"].split(',').any(|x| x == i.0.to_string())).map(|i| json!({"item_id": i.0, "item_name": i.1, "description": "Pakai pagi hari.", "item_status": "NORMAL", "update_time": 1, "price_info": [{"current_price": i.2}], "stock_info_v2": {"summary_info": {"total_available_stock": i.3}}})).collect();
+    Json(json!({"error": "", "response": {"item_list": list}}))
+}
+async fn ai(State(w): State<W>, headers: HeaderMap, Json(b): Json<Value>) -> Json<Value> {
+    assert_eq!(headers["authorization"], "Bearer kunci");
+    let mut w = w.lock().unwrap();
+    w.calls += 1;
+    if w.down { return Json(json!({"error": {"message": "locked"}})); }
+    let system = b["messages"][0]["content"].as_str().unwrap();
+    let answer = if system.contains("pemeriksa balasan") {
+        json!({"benar": !w.strict, "masalah": "Tidak ada di data."})
+    } else {
+        w.asked.push(b["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string());
+        if let Some(f) = w.during.take() { f(&mut w); }
+        w.answers.pop_front().expect("AI ditanya lebih sering dari yang disangka")
+    };
+    Json(json!({"choices": [{"message": {"content": format!("```json\n{answer}\n```")}}], "usage": {"total_tokens": 10}}))
+}
+async fn setup(pool: &PgPool, mode: &str) -> (AppState, W) {
+    let w: W = Arc::new(Mutex::new(World { price: 57_203, ..Default::default() }));
+    let app = Router::new().route("/api/v2/sellerchat/get_conversation_list", get(conversations)).route("/api/v2/sellerchat/get_message", get(messages)).route("/api/v2/sellerchat/send_message", post(send))
+        .route("/api/v2/product/get_item_list", get(item_list)).route("/api/v2/product/get_item_base_info", get(items)).route("/v1/chat/completions", post(ai))
+        .route("/customer_service/202309/conversations", get(|| async { Json(json!({"code": 105005, "message": "Access denied"})) })).with_state(w.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let mut cfg = Config::for_test();
+    cfg.market = Some(Market { erp_key: "erp".into(), shopee: Some(ShopeeApp { base: base.clone(), id: "7".into(), key: "k".into() }), tiktok: vec![(1, TiktokApp { base: base.clone(), key: "a".into(), secret: "b".into() })] });
+    cfg.ai = Some(Ai { base: format!("{base}/v1"), key: "kunci".into(), models: vec!["ringan".into()] });
+    sqlx::raw_sql("create schema erp; create table erp.crm_toko as select 1 as id, 'shopee' as platform, 'Toko' as name, '77' as external_id, '' as cipher, 1 as app_slot, 'token' as access_token, 9999999999 as token_expires_at union all select 2, 'tiktok', 'Tik', '78', 'c', 1, 'token', 9999999999;
+        create table erp.marketplace_products (shop_id int, item_id text, name text, variant text, price numeric, stock int, status text); insert into erp.marketplace_products values (2, 'T1', 'Seruni - Exclusive Day Cream - Membantu Mencerahkan', '', 60000, 5, 'ACTIVATE')").execute(pool).await.unwrap();
+    let mut st = AppState::for_test(pool.clone(), cfg).await;
+    st.erp = Some(PgPool::connect_with(pool.connect_options().as_ref().clone().options([("search_path", "erp")])).await.unwrap());
+    sqlx::query("update settings set value = jsonb_build_object('shopee', $1::text, 'shopee_since', now() - interval '1 hour') where key = 'shop_ai'").bind(mode).execute(pool).await.unwrap();
+    (st, w)
+}
+fn buyer(w: &W, chat: u64, id: u64, text: &str) {
+    w.lock().unwrap().messages.push((chat, id, true, "android", text.into(), NOW() - 60));
+}
+fn says(text: &str, products: &[&str]) -> Value {
+    json!({"aksi": "balas", "balasan": text, "produk": products, "alasan": ""})
+}
+async fn actions(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar("select action from ai_replies order by id").fetch_all(pool).await.unwrap()
+}
+
+#[sqlx::test]
+async fn dijawab_sekali_dan_harga_mengikuti_toko(pool: PgPool) {
+    let (st, w) = setup(&pool, "auto").await;
+    let mut m = Memory::default();
+    buyer(&w, 1, 100, "Day cream berapa?");
+    // Harga berubah tepat saat AI sedang menulis: jawaban lama dibuang, dan AI menulis ulang dengan harga baru.
+    w.lock().unwrap().during = Some(|w| w.price = 49_900);
+    w.lock().unwrap().answers = [says("Rp57.203 ya bunda🥰", &["P1"]), says("Rp49.900 ya bunda🥰", &["P1"])].into();
+    round(&st, &mut m).await.unwrap();
+    assert_eq!(w.lock().unwrap().sent, ["Rp49.900 ya bunda🥰"]);
+    assert_eq!(sqlx::query_scalar::<_, i64>("select price from shop_products where item_id = '11'").fetch_one(&pool).await.unwrap(), 49_900);
+    assert!(w.lock().unwrap().asked[0].contains("Day cream berapa?") && w.lock().unwrap().asked[1].contains("Rp49900"));
+    // Putaran berikutnya tidak membalas dua kali, dan balasannya tercatat sebagai AI.
+    round(&st, &mut m).await.unwrap();
+    assert_eq!(w.lock().unwrap().sent.len(), 1);
+    assert_eq!(sqlx::query_as::<_, (String, i64)>("select last_by, (select count(*) from shop_messages) from shop_chats").fetch_one(&pool).await.unwrap(), ("ai".into(), 2));
+    // TikTok: izin belum ada, tetapi produknya sudah dikenal lengkap dengan deskripsi dari Shopee.
+    assert!(st.market.lock().unwrap().as_ref().unwrap().1["tiktok"].contains("Izin"));
+    assert_eq!(sqlx::query_as::<_, (i64, String)>("select price, description from shop_products where channel = 'tiktok'").fetch_one(&pool).await.unwrap(), (60_000, "Pakai pagi hari.".into()));
+}
+
+#[sqlx::test]
+async fn harga_ngawur_ditulis_ulang_lalu_dioper(pool: PgPool) {
+    let (st, w) = setup(&pool, "auto").await;
+    let mut m = Memory::default();
+    buyer(&w, 1, 100, "retinol aman buat bumil?");
+    w.lock().unwrap().answers = vec![says("Aman bunda🥰", &["P2"]); 3].into();
+    round(&st, &mut m).await.unwrap();
+    // Tidak pernah bilang aman. Pembeli hanya diberi tahu bahwa tim akan membalas, satu kali.
+    assert_eq!(w.lock().unwrap().sent, [ACK]);
+    assert!(w.lock().unwrap().asked[1].contains("TIDAK boleh untuk ibu hamil"));
+    assert_eq!(actions(&pool).await, ["handoff", "sent"]);
+    buyer(&w, 1, 101, "halo?");
+    round(&st, &mut m).await.unwrap();
+    assert_eq!(w.lock().unwrap().sent.len(), 1);
+    let (why, waiting): (String, i64) = sqlx::query_as("select handoff, (select count(*) from shop_chats where handoff is not null) from shop_chats").fetch_one(&pool).await.unwrap();
+    assert!(why.contains("ibu hamil") && waiting == 1);
+    // Komplain tidak pernah sampai ke AI.
+    buyer(&w, 2, 200, "barangnya bocor, mau refund");
+    round(&st, &mut m).await.unwrap();
+    assert_eq!(w.lock().unwrap().asked.len(), 3);
+    assert_eq!(w.lock().unwrap().sent.len(), 2);
+}
+
+#[sqlx::test]
+async fn admin_menyela_dan_antrean_lama(pool: PgPool) {
+    let (st, w) = setup(&pool, "auto").await;
+    let mut m = Memory::default();
+    // Balasan otomatis Shopee tidak dihitung sebagai jawaban. Admin membalas selagi AI menulis: AI batal.
+    buyer(&w, 1, 100, "ready kak?");
+    w.lock().unwrap().messages.push((1, 101, false, "server", "Di luar jam operasional".into(), NOW() - 59));
+    w.lock().unwrap().during = Some(|w| w.messages.push((1, 102, false, "new_webchat", "ready bunda🥰".into(), NOW())));
+    w.lock().unwrap().answers = [says("ready ya bunda🥰", &["P1"])].into();
+    // Pertanyaan sebelum AI dinyalakan tidak ikut dibalas.
+    w.lock().unwrap().messages.push((3, 300, true, "android", "lama".into(), NOW() - 7200));
+    round(&st, &mut m).await.unwrap();
+    assert!(w.lock().unwrap().sent.is_empty());
+    assert_eq!(actions(&pool).await, ["stale"]);
+    // Setelah admin membalas, AI diam di chat itu.
+    buyer(&w, 1, 103, "makasih, kalau malam pakai apa?");
+    round(&st, &mut m).await.unwrap();
+    assert!(w.lock().unwrap().sent.is_empty());
+}
+
+#[sqlx::test]
+async fn draf_tidak_pernah_terkirim(pool: PgPool) {
+    let (st, w) = setup(&pool, "draft").await;
+    let mut m = Memory::default();
+    buyer(&w, 1, 100, "ready kak?");
+    w.lock().unwrap().answers = [says("ready ya bunda🥰", &["P1"])].into();
+    round(&st, &mut m).await.unwrap();
+    buyer(&w, 2, 200, "mau refund");
+    round(&st, &mut m).await.unwrap();
+    assert!(w.lock().unwrap().sent.is_empty());
+    assert_eq!(actions(&pool).await, ["draft", "handoff"]);
+    sqlx::query("update settings set value = value || '{\"shopee\": \"off\"}' where key = 'shop_ai'").execute(&pool).await.unwrap();
+    buyer(&w, 4, 400, "halo");
+    round(&st, &mut m).await.unwrap();
+    assert_eq!(actions(&pool).await.len(), 2);
+    // Pemeriksa kedua menolak terus: dioper, bukan dikirim.
+    sqlx::query("update settings set value = value || '{\"shopee\": \"auto\"}' where key = 'shop_ai'").execute(&pool).await.unwrap();
+    { let mut w = w.lock().unwrap(); w.strict = true; w.answers = vec![says("Mengandung emas bunda🥰", &[]); 3].into(); }
+    round(&st, &mut m).await.unwrap();
+    assert_eq!(w.lock().unwrap().sent, [ACK]);
+}
+
+#[sqlx::test]
+async fn ai_gangguan_tidak_dicecar(pool: PgPool) {
+    let (st, w) = setup(&pool, "auto").await;
+    let mut m = Memory::default();
+    w.lock().unwrap().down = true;
+    buyer(&w, 1, 100, "ready kak?");
+    for _ in 0..3 { round(&st, &mut m).await.unwrap(); }
+    assert_eq!(w.lock().unwrap().calls, 1);
+    assert!(st.market.lock().unwrap().as_ref().unwrap().1["shopee"].contains("AI belum bisa menjawab"));
+    // Pulih: chat yang tadi tetap dijawab, sekali.
+    { let mut w = w.lock().unwrap(); w.down = false; w.answers = [says("ready ya bunda🥰", &["P1"])].into(); }
+    round(&st, &mut Memory::default()).await.unwrap();
+    assert_eq!(w.lock().unwrap().sent, ["ready ya bunda🥰"]);
+}

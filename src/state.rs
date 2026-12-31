@@ -3,6 +3,8 @@ use sqlx::{PgPool, postgres::{PgConnectOptions, PgPoolOptions}};
 use std::{collections::HashMap, str::FromStr, sync::{Arc, Mutex}, time::{Duration, Instant}};
 use tokio::sync::{Notify, Semaphore, broadcast, watch};
 
+/// Toko yang tersambung, dan gangguan per kanal.
+type MarketStatus = (Vec<&'static str>, HashMap<&'static str, String>);
 type LastSync = (Instant, Result<(), crate::chatgercep::Rejected>);
 
 #[derive(Clone)]
@@ -20,6 +22,8 @@ pub struct AppState {
     pub chat_sync: Arc<tokio::sync::Mutex<Option<LastSync>>>,
     /// Hitungan berat yang dipakai ulang selama datanya belum berubah.
     pub cache: Arc<crate::cache::Cache>,
+    /// Hasil putaran terakhir penyalin chat toko. None = belum pernah berhasil.
+    pub market: Arc<Mutex<Option<MarketStatus>>>,
     pub outbox_sync: Arc<tokio::sync::Mutex<()>>,
     /// Webhook: ada pesan baru, chat perlu disamakan sekarang.
     pub chat_wake: Arc<Notify>,
@@ -41,7 +45,7 @@ impl AppState {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let http = reqwest::Client::builder().timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()?;
-        Ok(Self { db, erp: None, cfg: Arc::new(cfg), http, login_tries: Arc::default(), hashing: Arc::new(Semaphore::new(4)), heavy: Arc::new(Semaphore::new(2)), chat_sync: Arc::default(), cache: Arc::default(), outbox_sync: Arc::default(), chat_wake: Arc::default(), news: broadcast::channel(16).0, closing: Arc::new(watch::channel(false).0) })
+        Ok(Self { db, erp: None, cfg: Arc::new(cfg), http, login_tries: Arc::default(), hashing: Arc::new(Semaphore::new(4)), heavy: Arc::new(Semaphore::new(2)), chat_sync: Arc::default(), cache: Arc::default(), market: Arc::default(), outbox_sync: Arc::default(), chat_wake: Arc::default(), news: broadcast::channel(16).0, closing: Arc::new(watch::channel(false).0) })
     }
 
     pub async fn for_test(p: PgPool, cfg: Config) -> Self {

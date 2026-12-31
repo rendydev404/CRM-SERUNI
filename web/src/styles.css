@@ -150,6 +150,14 @@
   .tab[data-on='true'] { background: var(--soft); color: var(--brand-ink); }
   .tab span { font-weight: 500; font-variant-numeric: tabular-nums; }
 
+  /* Pilihan aplikasi di halaman Chat: garis bawahnya yang menandai, supaya warna logo resminya tetap apa adanya. */
+  .channels { display: flex; padding: 0 0.5rem; border-bottom: 1px solid var(--line); }
+  .channels a { position: relative; display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 0.45rem; min-height: 48px; padding: 0 0.4rem; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+  .channels a:hover { background: var(--softer); color: var(--ink); }
+  .channels a[data-on='true'] { color: var(--ink); }
+  .channels a[data-on='true']::after { content: ''; position: absolute; inset: auto 0.5rem -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--brand); }
+  .channels a span { min-width: 20px; padding: 1px 5px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); font-size: 11.5px; font-weight: 700; text-align: center; }
+
   .link { color: var(--brand-ink); font-weight: 600; }
   /* Balasan yang ditulis orang, supaya beda sekilas dari AI dan pesan otomatis. Jam, centang, dan link di dalamnya ikut terang. */
   .by-admin { --muted: #fbdde8; --brand-ink: #ffe3ec; --bad: #ffe9ec; --brand: #fff; background: #8e3459; color: #fff; }

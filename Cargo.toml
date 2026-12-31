@@ -10,6 +10,7 @@ publish = false
 anyhow = "1"
 argon2 = "0.6.0"
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
+base64 = "0.23"
 calamine = { version = "0.41", features = ["chrono"] }
 chrono = { version = "0.4", features = ["serde"] }
 csv = "1"
@@ -18,7 +19,8 @@ hex = "0.4"
 hmac = "0.13"
 mime_guess = "2"
 rand = "0.9"
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls-no-provider"] }
+ring = "0.17"
 rust-embed = "8"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }

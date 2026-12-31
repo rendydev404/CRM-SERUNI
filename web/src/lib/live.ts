@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useSyncExternalStore } from 'react'
 
 /** Kunci data yang dimuat ulang untuk tiap topik dari server (src/live.rs). */
-const TOPICS: Record<string, string[]> = { chat: ['chats', 'chat', 'home/now'], wa: ['wa', 'chats', 'chat', 'home/now'] }
+const TOPICS: Record<string, string[]> = { chat: ['chats', 'chat', 'chat-tabs', 'shop-chats', 'shop-chat', 'ai', 'home/now'], wa: ['wa', 'chats', 'chat', 'home/now'] }
 
 let on = false
 const listeners = new Set<() => void>()
