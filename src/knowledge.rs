@@ -98,9 +98,11 @@ fn useful(line: &&str) -> bool {
     let l = line.trim();
     !l.is_empty() && l.matches('#').count() < 2 && !l.to_lowercase().contains("palette")
 }
-/// Dijual untuk reseller, bukan untuk ditawarkan ke customer.
-fn reseller(p: &Product) -> bool {
-    p.name.to_lowercase().contains("satuan seller")
+/// Listing "[PAKET SELLER]" dan "[SATUAN SELLER]" kembar dengan listing biasa. Selama kosong ia tidak ikut,
+/// supaya produk yang ready tidak dijawab habis.
+fn empty_twin(p: &Product) -> bool {
+    let name = p.name.to_lowercase();
+    !ready(p) && ["satuan seller", "paket seller"].iter().any(|w| name.contains(w))
 }
 fn ready(p: &Product) -> bool {
     p.stock > 0
@@ -135,7 +137,7 @@ fn index(products: &[Product]) -> Doc {
 
 async fn wanted(db: &PgPool) -> sqlx::Result<Vec<Doc>> {
     let mut products = crate::market::sync::catalog(db, "shopee", None).await?;
-    products.retain(|p| !reseller(p));
+    products.retain(|p| !empty_twin(p));
     let notes: Vec<(i64, String, String)> = sqlx::query_as("select id, topic, body from ai_notes where scope in ('all', 'wa') order by scope = 'wa' desc, id").fetch_all(db).await?;
     let mut out: Vec<Doc> = notes.iter().map(|n| note(n.0, &n.1, &n.2)).collect();
     if !products.is_empty() {
@@ -287,7 +289,10 @@ mod tests {
         assert!(!product(&p).text.contains("Link:"));
         let list = index(&[p.clone(), cream()]).text;
         assert!(list.starts_with("Produk yang ready:\n- Seruni - Exclusive Day Cream") && list.contains("\n\nProduk yang sedang habis:\n- "), "{list}");
-        assert!(reseller(&Product { name: "[SATUAN SELLER] - Seruni Exclusive Day Cream".into(), ..cream() }) && !reseller(&cream()));
+        for name in ["[SATUAN SELLER] - Seruni Exclusive Day Cream", "[BEST SELLER] [PAKET SELLER] Seruni – Paket Perfect Glowing Set – 4 Pcs"] {
+            assert!(empty_twin(&Product { name: name.into(), stock: 0, ..cream() }) && !empty_twin(&Product { name: name.into(), ..cream() }));
+        }
+        assert!(!empty_twin(&Product { name: "[BEST SELLER] Seruni - Paket Perfect Glowing [ 4 Pcs ]".into(), stock: 0, ..cream() }));
         p = Product { original: 0, ..cream() };
         assert_eq!(facts(&p), "harga Shopee Rp57.203, ready");
         p.models = [("Soft", 50_000, 0, 1), ("Pearl", 45_000, 60_000, 0)].map(|m| Model { name: m.0.into(), price: m.1, original: m.2, stock: m.3 }).into();

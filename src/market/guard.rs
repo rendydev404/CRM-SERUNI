@@ -24,7 +24,7 @@ pub struct Product {
 impl Product {
     /// "Seruni - Lip Serum" dari "Seruni - Lip Serum - Membantu Melembabkan Bibir [ 1 Pcs ]".
     pub fn short(&self) -> String {
-        let pcs = self.name.rfind('[').filter(|i| self.name[*i..].to_lowercase().contains("pcs")).map(|i| self.name[i..].replace(' ', "")).unwrap_or_default();
+        let pcs = self.name.rfind('[').map(|i| self.name[i..].split_inclusive(']').next().unwrap_or_default()).filter(|t| t.to_lowercase().contains("pcs")).map(|t| t.replace(' ', "")).unwrap_or_default();
         let name = self.name.replace('–', "-");
         // Penanda gudang di depan nama, bukan untuk pembeli.
         let name = name.trim_start().strip_prefix('[').and_then(|n| n.split_once(']')).filter(|n| n.0.to_lowercase().contains("toko")).map_or(name.as_str(), |n| n.1).trim().to_string();
@@ -219,6 +219,8 @@ mod tests {
         assert!(check("Mohon maaf sedang habis bunda, belum ready🥰", &[&p("Face Mist", 1, 0, "")], "", &[]).is_empty());
         assert_eq!(day.short(), "Seruni - Double Exclusive Day Cream [2Pcs]");
         assert_eq!(p("[TOKO 2] Seruni - Lip Serum - Membantu Melembabkan [ 1 Pcs ]", 1, 1, "").short(), "Seruni - Lip Serum [1Pcs]");
+        assert_eq!(p("[PAKET SELLER] Paket Acne Glow – Membantu Merawat Kulit [ 4 Pcs ] Acid", 1, 1, "").short(), "[PAKET SELLER] Paket Acne Glow [4Pcs]");
+        assert_eq!(p("[PAKET SELLER] Seruni – Paket Glowing Set – Membantu Mencerahkan – 5 Pcs", 1, 1, "").short(), "[PAKET SELLER] Seruni - Paket Glowing Set");
     }
     #[test]
     fn ibu_hamil_dan_menyusui() {
