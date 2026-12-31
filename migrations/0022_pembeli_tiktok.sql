@@ -1,4 +1,6 @@
 -- TikTok menyensor nama dan nomor HP, tetapi memberi nomor akun pembeli (`user_id`) yang tetap: sama di pesanan, di chat, dan di semua toko.
+-- Menulis ulang tabel customers beserta semua indeksnya: belasan detik di server, dekat dengan batas 20 detik per perintah (src/state.rs).
+set local statement_timeout = 0;
 alter table customers
     add column tiktok_id text unique check (tiktok_id <> ''),
     add column tiktok_name text,                -- username TikTok, baru diketahui bila orangnya pernah chat
