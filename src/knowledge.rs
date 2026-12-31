@@ -98,12 +98,23 @@ fn useful(line: &&str) -> bool {
     let l = line.trim();
     !l.is_empty() && l.matches('#').count() < 2 && !l.to_lowercase().contains("palette")
 }
+/// Dijual untuk reseller, bukan untuk ditawarkan ke customer.
+fn reseller(p: &Product) -> bool {
+    p.name.to_lowercase().contains("satuan seller")
+}
+fn ready(p: &Product) -> bool {
+    p.stock > 0
+}
 fn product(p: &Product) -> Doc {
     let short = p.short();
     // Judulnya biasanya ditulis lagi di baris pertama deskripsi.
     let description = p.description.lines().filter(useful).filter(|l| l.trim() != p.name && l.trim() != short).collect::<Vec<_>>().join("\n");
-    let full = if p.name == short { String::new() } else { format!(" Nama di toko: {}.", p.name) };
-    let head = format!("{short}: {}.{full} Link: {}", facts(p), p.url);
+    // Yang habis ditulis singkat, supaya yang ready lebih dulu ditemukan untuk pertanyaan yang sama.
+    let head = match ready(p) {
+        false => format!("{short}: {}.", facts(p)),
+        true if p.name == short => format!("{short}: {}. Link: {}", facts(p), p.url),
+        true => format!("{short}: {}. Nama di toko: {}. Link: {}", facts(p), p.name, p.url),
+    };
     let body = pieces(&description).into_iter().enumerate().map(|(i, t)| format!("{short} ({}): {t}", if i == 0 { "keterangan" } else { "lanjutan" }));
     Doc { key: format!("produk:{}", p.item_id), title: short.clone(), text: std::iter::once(head).chain(body).collect::<Vec<_>>().join("\n\n") }
 }
@@ -113,12 +124,18 @@ fn note(id: i64, topic: &str, body: &str) -> Doc {
     Doc { key: format!("aturan:{id}"), title: format!("Aturan toko: {topic}"), text: pieces(&text).into_iter().map(|t| format!("{topic}: {t}")).collect::<Vec<_>>().join("\n\n") }
 }
 fn index(products: &[Product]) -> Doc {
-    let lines = products.iter().map(|p| format!("- {}: {}", p.short(), facts(p))).collect::<Vec<_>>().join("\n");
-    Doc { key: "daftar".into(), title: "Daftar semua produk Seruni dan harganya".into(), text: pieces(&lines).join("\n\n") }
+    // Yang sejenis berdekatan, dan yang habis di potongan terpisah.
+    let list = |now: bool| {
+        let mut l: Vec<String> = products.iter().filter(|p| ready(p) == now).map(|p| format!("- {}: {}", p.short(), facts(p))).collect();
+        l.sort_by_key(|x| x.to_lowercase());
+        pieces(&l.join("\n")).into_iter().map(|t| format!("{}\n{t}", if now { "Produk yang ready:" } else { "Produk yang sedang habis:" })).collect::<Vec<_>>()
+    };
+    Doc { key: "daftar".into(), title: "Daftar semua produk Seruni dan harganya".into(), text: [list(true), list(false)].concat().join("\n\n") }
 }
 
 async fn wanted(db: &PgPool) -> sqlx::Result<Vec<Doc>> {
-    let products = crate::market::sync::catalog(db, "shopee", None).await?;
+    let mut products = crate::market::sync::catalog(db, "shopee", None).await?;
+    products.retain(|p| !reseller(p));
     let notes: Vec<(i64, String, String)> = sqlx::query_as("select id, topic, body from ai_notes where scope in ('all', 'wa') order by scope = 'wa' desc, id").fetch_all(db).await?;
     let mut out: Vec<Doc> = notes.iter().map(|n| note(n.0, &n.1, &n.2)).collect();
     if !products.is_empty() {
@@ -267,6 +284,10 @@ mod tests {
         p.stock = 0;
         assert_ne!(product(&p).hash(), a);
         assert!(facts(&p).ends_with("sedang HABIS"));
+        assert!(!product(&p).text.contains("Link:"));
+        let list = index(&[p.clone(), cream()]).text;
+        assert!(list.starts_with("Produk yang ready:\n- Seruni - Exclusive Day Cream") && list.contains("\n\nProduk yang sedang habis:\n- "), "{list}");
+        assert!(reseller(&Product { name: "[SATUAN SELLER] - Seruni Exclusive Day Cream".into(), ..cream() }) && !reseller(&cream()));
         p = Product { original: 0, ..cream() };
         assert_eq!(facts(&p), "harga Shopee Rp57.203, ready");
         p.models = [("Soft", 50_000, 0, 1), ("Pearl", 45_000, 60_000, 0)].map(|m| Model { name: m.0.into(), price: m.1, original: m.2, stock: m.3 }).into();
