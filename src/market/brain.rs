@@ -223,6 +223,13 @@ fn brief(c: &Context) -> String {
     format!("KATALOG (kode | nama | {}), data saat ini\n{catalog}\n\nDESKRIPSI PRODUK YANG MUNGKIN DITANYAKAN\n{details}\nJAWABAN ADMIN UNTUK PERTANYAAN SERUPA (pembeli lain)\n{similar}\nPESANAN PEMBELI INI\n{orders}\n\nPERCAKAPAN DENGAN PEMBELI INI\n{history}\n{topic}{pending}KARTU PRODUK YANG DIKIRIM PEMBELI: {}\nPESAN PEMBELI YANG HARUS DIJAWAB SEKARANG\n<<<\n{}\n>>>", if c.priced() { "harga | stok" } else { "stok; harga TIDAK tercantum, jangan disebut" }, if cards.is_empty() { "tidak ada" } else { &cards }, c.question)
 }
 
+/// Isian "paham" kadang ikut terbawa ke depan balasan: "paham, paket glowing membantu ...".
+fn tidy(reply: &str) -> String {
+    let t = reply.trim();
+    let cut = t.get(..6).filter(|p| p.eq_ignore_ascii_case("paham,") || p.eq_ignore_ascii_case("paham:")).map_or(t, |_| t[6..].trim_start());
+    cut.to_string()
+}
+
 const INSPECTOR: &str = r#"Kamu pemeriksa balasan admin toko skincare. Bandingkan BALASAN dengan DATA. Tolak bila ada pernyataan tentang produk, harga, stok, keamanan, kandungan, cara pakai, pengiriman, atau kebijakan yang tidak didukung DATA atau bertentangan dengannya, atau bila pertanyaan pembeli tidak dijawab. Tolak juga bila BALASAN jelas salah konteks: menanyakan lagi yang sudah dijawab pembeli di PERCAKAPAN, salah menangkap produk atau pertanyaan yang dirujuk, atau mengulang saran yang sudah diberikan. Jangan menolak hanya karena balasannya kurang lengkap, berbeda pilihan kata, atau bisa ditambah. Bila catatan toko dan jawaban admin berbeda dengan deskripsi produk, yang benar catatan toko, lalu jawaban admin. Sapaan, empati, dan pertanyaan balik tentang kondisi kulit tidak perlu didukung data. Jawab hanya JSON: {"benar": true | false, "masalah": "singkat, kosong bila benar"}"#;
 
 pub async fn decide(http: &reqwest::Client, ai: &Ai, c: &Context) -> Result<Decision, String> {
@@ -247,7 +254,7 @@ pub async fn decide(http: &reqwest::Client, ai: &Ai, c: &Context) -> Result<Deci
         d.tokens += a.tokens;
         let about = find(&a.json);
         let why = a.json["alasan"].as_str().unwrap_or_default().trim().to_string();
-        let reply = a.json["balasan"].as_str().unwrap_or_default().trim().to_string();
+        let reply = tidy(a.json["balasan"].as_str().unwrap_or_default());
         turns.push(("assistant", a.json.to_string()));
         match a.json["aksi"].as_str().unwrap_or_default() {
             "cari" if lookups < LOOKUPS && !about.is_empty() => {
@@ -316,6 +323,12 @@ mod tests {
         assert!(t.contains("SEDANG DIJAWAB PEMBELI\nada jerawat") && t.matches("--- ").count() >= 2, "{t}");
         let old = Context { history: vec![said("admin", "ada jerawat bunda?", 500)], ..c };
         assert!(pending(&old).is_none() && brief(&old).contains("obrolan lama"));
+    }
+    #[test]
+    fn awalan_paham_dibuang() {
+        assert_eq!(tidy(" paham, paket glowing membantu mencerahkan ya bunda🥰"), "paket glowing membantu mencerahkan ya bunda🥰");
+        assert_eq!(tidy("paham bunda, ditunggu ya🥰"), "paham bunda, ditunggu ya🥰");
+        assert_eq!(tidy("ya🥰"), "ya🥰");
     }
     #[test]
     fn harga_tidak_disebut_di_tiktok() {
