@@ -99,12 +99,14 @@ async fn settle(tx: &mut sqlx::PgConnection, chat: i64) -> sqlx::Result<()> {
 // Produk
 
 pub async fn save_items(db: &PgPool, shop: i32, items: &[Item]) -> sqlx::Result<()> {
+    let mut renamed = false;
     for i in items {
-        sqlx::query("insert into shop_products (channel, item_id, shop_id, name, description, price, stock, models, url, active, remote_updated) values ('shopee', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-            on conflict (channel, item_id) do update set name = excluded.name, description = excluded.description, price = excluded.price, stock = excluded.stock, models = excluded.models, url = excluded.url, active = excluded.active, remote_updated = excluded.remote_updated, synced_at = now()")
-            .bind(&i.id).bind(shop).bind(&i.name).bind(&i.description).bind(i.price).bind(i.stock).bind(Jsonb(&i.models)).bind(&i.url).bind(i.active).bind(i.updated).execute(db).await?;
+        renamed |= sqlx::query_scalar::<_, bool>("insert into shop_products (channel, item_id, shop_id, name, description, price, stock, models, url, active, remote_updated) values ('shopee', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            on conflict (channel, item_id) do update set name = excluded.name, description = excluded.description, price = excluded.price, stock = excluded.stock, models = excluded.models, url = excluded.url, active = excluded.active, remote_updated = excluded.remote_updated, synced_at = now()
+            returning old.name is distinct from new.name or old.active is distinct from new.active")
+            .bind(&i.id).bind(shop).bind(&i.name).bind(&i.description).bind(i.price).bind(i.stock).bind(Jsonb(&i.models)).bind(&i.url).bind(i.active).bind(i.updated).fetch_one(db).await?;
     }
-    Ok(())
+    if renamed { forget_twins(db).await } else { Ok(()) }
 }
 /// Produk baru dan yang berubah diambil lengkap; yang tidak lagi tayang dimatikan. `full`: semua diambil ulang, karena stok bisa berubah tanpa tanda.
 async fn shopee_products(st: &AppState, c: &Shopee<'_>, full: bool) -> anyhow::Result<()> {
@@ -117,7 +119,10 @@ async fn shopee_products(st: &AppState, c: &Shopee<'_>, full: bool) -> anyhow::R
     for ids in wanted.chunks(50) {
         save_items(&st.db, c.shop.id, &c.items(ids).await?).await?;
     }
-    sqlx::query("update shop_products set active = false where channel = 'shopee' and active and item_id <> all($1)").bind(list.iter().map(|l| l.0.as_str()).collect::<Vec<_>>()).execute(&st.db).await?;
+    let gone = sqlx::query("update shop_products set active = false where channel = 'shopee' and active and item_id <> all($1)").bind(list.iter().map(|l| l.0.as_str()).collect::<Vec<_>>()).execute(&st.db).await?;
+    if gone.rows_affected() > 0 {
+        forget_twins(&st.db).await?;
+    }
     Ok(())
 }
 /// Harga dan stok TikTok dari yang sudah ditarik ERP. Deskripsinya dari produk Shopee yang namanya paling mirip.
@@ -130,14 +135,31 @@ async fn tiktok_products(st: &AppState, erp: &PgPool) -> anyhow::Result<()> {
         return Ok(());
     }
     let mut tx = st.db.begin().await?;
-    for r in &rows {
-        sqlx::query("insert into shop_products (channel, item_id, shop_id, name, price, stock, models) values ('tiktok', $1, $2, $3, $4, $5, $6)
-            on conflict (channel, item_id) do update set name = excluded.name, price = excluded.price, stock = excluded.stock, models = excluded.models, active = true, synced_at = now()").bind(&r.0).bind(r.1).bind(&r.2).bind(r.3).bind(r.4).bind(&r.5).execute(&mut *tx).await?;
-    }
-    sqlx::query("update shop_products set active = false where channel = 'tiktok' and item_id <> all($1)").bind(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>()).execute(&mut *tx).await?;
-    sqlx::query("update shop_products t set description = coalesce((select s.description from shop_products s where s.channel = 'shopee' and s.active and similarity(s.name, t.name) > 0.45 order by similarity(s.name, t.name) desc, s.item_id limit 1), '') where t.channel = 'tiktok' and t.active").execute(&mut *tx).await?;
+    let ids: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    sqlx::query("insert into shop_products (channel, item_id, shop_id, name, price, stock, models)
+            select 'tiktok', * from unnest($1::text[], $2::int[], $3::text[], $4::bigint[], $5::int[], $6::jsonb[])
+        on conflict (channel, item_id) do update set name = excluded.name, price = excluded.price, stock = excluded.stock, models = excluded.models, active = true, synced_at = now(),
+            twin = case when shop_products.name = excluded.name then shop_products.twin end")
+        .bind(&ids).bind(rows.iter().map(|r| r.1).collect::<Vec<_>>()).bind(rows.iter().map(|r| r.2.as_str()).collect::<Vec<_>>())
+        .bind(rows.iter().map(|r| r.3).collect::<Vec<_>>()).bind(rows.iter().map(|r| r.4).collect::<Vec<_>>()).bind(rows.iter().map(|r| &r.5).collect::<Vec<_>>()).execute(&mut *tx).await?;
+    sqlx::query("update shop_products set active = false where channel = 'tiktok' and active and item_id <> all($1)").bind(&ids).execute(&mut *tx).await?;
+    describe(&mut tx).await?;
     tx.commit().await?;
     Ok(())
+}
+/// Kemiripan nama mahal, jadi padanannya hanya dicari untuk produk yang belum punya. Deskripsinya sendiri selalu mengikuti Shopee.
+pub async fn describe(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
+    sqlx::query("update shop_products t set twin = coalesce((select s.item_id from shop_products s cross join lateral (select similarity(s.name, t.name) as near) n
+            where s.channel = 'shopee' and s.active and n.near > 0.45 order by n.near desc, s.item_id limit 1), '')
+        where t.channel = 'tiktok' and t.active and t.twin is null").execute(&mut *tx).await?;
+    sqlx::query("update shop_products t set description = coalesce(s.description, '')
+        from shop_products o left join shop_products s on s.channel = 'shopee' and s.item_id = o.twin
+        where o.channel = 'tiktok' and o.active and t.channel = o.channel and t.item_id = o.item_id and t.description <> coalesce(s.description, '')").execute(&mut *tx).await?;
+    Ok(())
+}
+/// Ada nama Shopee yang baru, berganti, atau hilang: padanan produk TikTok dicari ulang.
+async fn forget_twins(db: &PgPool) -> sqlx::Result<()> {
+    sqlx::query("update shop_products set twin = null where channel = 'tiktok' and twin is not null").execute(db).await.map(|_| ())
 }
 pub async fn catalog(db: &PgPool, channel: &str) -> sqlx::Result<Vec<Product>> {
     sqlx::query_as("select item_id, name, description, price, stock, models, url from shop_products where channel = $1 and active order by name, item_id").bind(channel).fetch_all(db).await
@@ -329,12 +351,13 @@ pub async fn round(st: &AppState, memory: &mut Memory) -> anyhow::Result<()> {
     let (Some(m), Some(erp)) = (&st.cfg.market, &st.erp) else { return Ok(()) };
     let list = shops(erp, &m.erp_key).await?;
     let mut problems: HashMap<&'static str, String> = HashMap::new();
+    let mut tiktok_done = false; // sekali tarik sudah mencakup semua toko TikTok
     for shop in &list {
         let Some(c) = client(st, m, shop) else { continue };
         let last = memory.products.get(&shop.id).copied();
         if last.is_none_or(|l| l.0.elapsed() > PRODUCTS_EVERY) {
             let round = last.map_or(0, |l| l.1 + 1);
-            let done = match &c { Client::Shopee(s) => shopee_products(st, s, round % 3 == 0).await, Client::Tiktok(_) => tiktok_products(st, erp).await };
+            let done = match &c { Client::Shopee(s) => shopee_products(st, s, round % 3 == 0).await, Client::Tiktok(_) if tiktok_done => Ok(()), Client::Tiktok(_) => { tiktok_done = true; tiktok_products(st, erp).await } };
             if let Err(e) = done {
                 tracing::warn!("produk {}: {e:#}", shop.name);
             }

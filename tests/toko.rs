@@ -194,3 +194,26 @@ async fn ai_gangguan_tidak_dicecar(pool: PgPool) {
     round(&st, &mut Memory::default()).await.unwrap();
     assert_eq!(w.lock().unwrap().sent, ["ready ya bunda🥰"]);
 }
+
+#[sqlx::test]
+async fn deskripsi_tiktok_mengikuti_shopee(pool: PgPool) {
+    use crm::market::{shopee::Item, sync::{describe, save_items}};
+    let item = |id: &str, name: &str, description: &str| Item { id: id.into(), name: name.into(), description: description.into(), price: 1, stock: 1, models: vec![], url: String::new(), active: true, updated: 1 };
+    async fn tiktok(pool: &PgPool) -> (Option<String>, String) {
+        describe(&mut *pool.acquire().await.unwrap()).await.unwrap();
+        sqlx::query_as("select twin, description from shop_products where channel = 'tiktok'").fetch_one(pool).await.unwrap()
+    }
+    sqlx::query("insert into shop_products (channel, item_id, shop_id, name) values ('tiktok', 'T', 2, 'Seruni Day Cream Brightening')").execute(&pool).await.unwrap();
+    assert_eq!(tiktok(&pool).await, (Some(String::new()), String::new()));
+    // Produk Shopee yang mirip baru muncul, lalu deskripsinya diganti.
+    save_items(&pool, 1, &[item("A", "Seruni Day Cream", "Lama")]).await.unwrap();
+    assert_eq!(tiktok(&pool).await, (Some("A".into()), "Lama".into()));
+    save_items(&pool, 1, &[item("A", "Seruni Day Cream", "Baru")]).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, Option<String>>("select twin from shop_products where channel = 'tiktok'").fetch_one(&pool).await.unwrap().as_deref(), Some("A"));
+    assert_eq!(tiktok(&pool).await.1, "Baru");
+    // Ada yang lebih mirip, lalu namanya berganti sama sekali.
+    save_items(&pool, 1, &[item("B", "Seruni Day Cream Brightening", "Tepat")]).await.unwrap();
+    assert_eq!(tiktok(&pool).await, (Some("B".into()), "Tepat".into()));
+    save_items(&pool, 1, &[item("B", "Sabun Mandi", "Lain"), item("A", "Paket Hemat", "Lain")]).await.unwrap();
+    assert_eq!(tiktok(&pool).await, (Some(String::new()), String::new()));
+}
