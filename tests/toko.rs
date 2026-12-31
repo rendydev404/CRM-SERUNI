@@ -105,7 +105,7 @@ async fn dijawab_sekali_dan_harga_mengikuti_toko(pool: PgPool) {
     round(&st, &mut m).await.unwrap();
     assert_eq!(w.lock().unwrap().sent, ["Rp49.900 ya bunda🥰"]);
     assert_eq!(sqlx::query_scalar::<_, i64>("select price from shop_products where item_id = '11'").fetch_one(&pool).await.unwrap(), 49_900);
-    assert!(w.lock().unwrap().asked[0].contains("Day cream berapa?") && w.lock().unwrap().asked[1].contains("Rp49900"));
+    assert!(w.lock().unwrap().asked[0].contains("Day cream berapa?") && w.lock().unwrap().asked[1].contains("Rp49.900"));
     // Putaran berikutnya tidak membalas dua kali, dan balasannya tercatat sebagai AI.
     round(&st, &mut m).await.unwrap();
     assert_eq!(w.lock().unwrap().sent.len(), 1);

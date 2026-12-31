@@ -56,7 +56,7 @@ struct Buyer {
     courier: Option<String>,
     tracking: Option<String>,
 }
-fn rupiah(n: i64) -> String {
+pub fn rupiah(n: i64) -> String {
     let d = n.to_string();
     let mut out = String::from("Rp ");
     for (i, c) in d.chars().enumerate() {

@@ -1,5 +1,5 @@
 //! Menyalin chat dan produk toko, lalu membalas atau menyiapkan draf dengan AI.
-use super::{Conversation, From, Message, Problem, Shop, brain::{self, Context, Outcome}, guard::{self, Product}, shopee::{Item, Shopee}, shops, tiktok::Tiktok};
+use super::{Conversation, From, Message, Problem, Shop, brain::{self, Context, Outcome}, guard::Product, shopee::{Item, Shopee}, shops, tiktok::Tiktok};
 use crate::{config::{Ai, Market}, state::AppState};
 use chrono::{DateTime, Utc};
 use sqlx::{PgPool, types::Json as Jsonb};
@@ -257,7 +257,7 @@ async fn answer(st: &AppState, ai: &Ai, c: &Client<'_>, shop: &Shop, t: &Target,
         let about = d.about.clone();
         fresh(st, c, shop, &mut ctx, &about).await;
         let now: Vec<&Product> = ctx.products.iter().filter(|p| about.contains(&p.item_id)).collect();
-        if now.len() < about.len() || !guard::check(text, &now, &ctx.question, &ctx.orders.iter().map(|o| o.1).collect::<Vec<_>>()).is_empty() {
+        if now.len() < about.len() || !ctx.check(text, &now).is_empty() {
             d = brain::decide(&st.http, ai, &ctx).await.map_err(anyhow::Error::msg)?;
         }
     }

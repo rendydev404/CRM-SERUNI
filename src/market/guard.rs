@@ -1,6 +1,11 @@
 //! Pagar jawaban AI. Semuanya aturan pasti, bukan penilaian AI: yang tidak lolos tidak pernah terkirim.
 use super::shopee::Model;
 
+/// "Rp49.500", seperti admin menulisnya.
+pub fn rupiah(n: i64) -> String {
+    crate::wa::rupiah(n).replace(' ', "")
+}
+
 /// Satu produk seperti yang diberikan ke AI.
 #[derive(Debug, Clone, Default, sqlx::FromRow)]
 pub struct Product {
@@ -43,11 +48,41 @@ fn has_word(text: &str, words: &[&str]) -> bool {
     let t = text.to_lowercase();
     t.split(|c: char| !c.is_alphanumeric()).any(|w| words.contains(&w))
 }
+const PREGNANT: &[&str] = &["hamil", "bumil", "promil", "kehamilan", "ibuhamil", "hamidun"];
+const NURSING: &[&str] = &["busui", "menyusui", "asi", "menyusuin"];
+/// Ada kata itu, dan bukan "tidak hamil" atau "ga lagi hamil atau menyusui".
+fn claims(text: &str, topic: &[&str]) -> bool {
+    let t = text.to_lowercase();
+    let words: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let mut denied = vec![false; words.len()];
+    for i in 0..words.len() {
+        if PREGNANT.contains(&words[i]) || NURSING.contains(&words[i]) {
+            let near = &words[i.saturating_sub(2)..i];
+            denied[i] = near.iter().any(|w| ["tidak", "tdk", "ga", "gak", "gk", "nggak", "ngga", "enggak", "engga", "bukan"].contains(w))
+                || i >= 2 && ["atau", "dan", "maupun"].contains(&words[i - 1]) && denied[i - 2];
+            if topic.contains(&words[i]) && !denied[i] {
+                return true;
+            }
+        }
+    }
+    false
+}
 pub fn about_pregnancy(t: &str) -> bool {
-    has_word(t, &["hamil", "bumil", "promil", "kehamilan", "ibuhamil", "hamidun"])
+    claims(t, PREGNANT)
 }
 pub fn about_nursing(t: &str) -> bool {
-    has_word(t, &["busui", "menyusui", "asi", "menyusuin"])
+    claims(t, NURSING)
+}
+/// Pertanyaan bumil atau busui dijawab "aman" tanpa menyebut produknya: larangan per produk jadi tidak bisa diperiksa.
+pub fn vague_safety(reply: &str, asked: &str, named: bool) -> Option<String> {
+    if named || !(about_pregnancy(asked) || about_nursing(asked)) {
+        return None;
+    }
+    let mut t = reply.to_lowercase();
+    for w in ["boleh tau", "boleh tahu", "boleh info", "boleh disebut", "boleh sebut", "bisa disebut", "bisa sebut", "bisa diinfo", "bisa info", "bisa kami bantu", "bisa dibantu", "tidak boleh", "tidak bisa", "tidak aman", "belum boleh", "belum bisa"] {
+        t = t.replace(w, " ");
+    }
+    has_word(&t, &["aman", "boleh", "bisa", "cocok"]).then(|| "Untuk ibu hamil atau menyusui jangan bilang aman secara umum, karena ada produk sejenis yang dilarang. Sebut nama produk pastinya dan isi `produk`, atau tanyakan produk mana yang dimaksud.".into())
 }
 
 /// Urusan yang selalu ditangani orang. Hasilnya sebabnya.
@@ -104,7 +139,7 @@ pub fn check(reply: &str, about: &[&Product], asked: &str, orders: &[i64]) -> Ve
     for a in amounts(reply) {
         // Total beberapa barang boleh disebut hanya bila sama dengan harga produk atau nilai pesanannya.
         if !about.iter().any(|p| p.prices().any(|x| x == a)) && !orders.contains(&a) {
-            bad.push(format!("Nominal Rp{a} tidak ada di harga produk yang kamu sebut di `produk`. Pakai harga persis dari data."));
+            bad.push(format!("Nominal {} tidak ada di harga produk yang kamu sebut di `produk`. Pakai harga persis dari data.", rupiah(a)));
         }
     }
     if (t.contains("ready") || t.contains("tersedia") || t.contains("masih ada")) && !["tidak ready", "belum ready", "tidak tersedia", "belum tersedia", "kosong", "habis"].iter().any(|w| t.contains(w)) {
@@ -174,6 +209,22 @@ mod tests {
         assert_eq!(p("Seruni - Double Day Cream Next Level Glowing", 1, 1, "").unsafe_for(), (false, false));
         assert_eq!(p("Seruni - Powder Niacinamide 7%", 1, 1, "Alpha Arbutin tidak direkomendasikan untuk ibu hamil dan menyusui").unsafe_for(), (false, false));
         assert_eq!(check("Semua produk aman bunda🥰", &[], "bumil aman?", &[]).len(), 1);
+    }
+    #[test]
+    fn aman_harus_menyebut_produk() {
+        for s in ["aman untuk busui ya bunda, paket acne boleh digunakan🥰", "aman ya bunda, produk dengan bahan Niacinamide boleh untuk ibu hamil🥰", "boleh bunda, ada lagi yang bisa kami bantu?🥰"] {
+            assert!(vague_safety(s, "aman buat busui ga?", false).is_some(), "{s}");
+        }
+        assert!(vague_safety("boleh tau paket acne yang mana bunda?🥰", "paket acne aman buat busui?", false).is_none());
+        assert!(vague_safety("tidak boleh untuk bumil ya bunda🥰", "retinol bumil?", false).is_none());
+        assert!(vague_safety("Exclusive Day Cream aman bunda🥰", "bumil?", true).is_none());
+        assert!(vague_safety("boleh bunda🥰", "boleh tiap hari?", false).is_none());
+    }
+    #[test]
+    fn hamil_atau_tidak() {
+        for (s, yes) in [("aku lagi hamil 5 bulan", true), ("ga hamil kak", false), ("tidak sedang hamil atau menyusui", false), ("aku busui kak", true), ("engga kak, tapi busui", true), ("gapapa kan kalo bumil?", true)] {
+            assert_eq!(about_pregnancy(s) || about_nursing(s), yes, "{s}");
+        }
     }
     #[test]
     fn keluar_aplikasi_dan_janji() {
