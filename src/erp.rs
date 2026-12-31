@@ -1,5 +1,5 @@
 //! Pesanan dari database ERP Seruni (PostgreSQL), dibaca saja dan hanya yang berubah. Pembeli dikenali dari nomor HP, atau dari username untuk Shopee.
-//! TikTok Shop menyensor nama dan nomor sekaligus, jadi pesanannya dilewati dan hanya dihitung jumlahnya.
+//! TikTok Shop menyensor nama dan nomor sekaligus: pembelinya dikenali dari `user_id`, yang ditanyakan ke TikTok (market/buyers.rs).
 use crate::{auth::User, cache, channel, error::ApiResult, imports::parse::{Item, summary}, phone, rules, state::AppState};
 use axum::{Json, Router, extract::State, routing::get};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -10,8 +10,8 @@ use std::{collections::HashMap, str::FromStr, time::{Duration, Instant}};
 use ts_rs::TS;
 
 const BATCH: usize = 2000;
-/// Pesanan yang pembelinya bisa dikenali.
-const KNOWN: &str = "(o.platform = 'shopee' and o.buyer_name <> '' and o.buyer_name not like '%*%' or o.buyer_phone <> '' and o.buyer_phone not like '%*%')";
+/// Pesanan yang pembelinya bisa dikenali dari isi ERP saja.
+pub const KNOWN: &str = "(o.platform = 'shopee' and o.buyer_name <> '' and o.buyer_name not like '%*%' or o.buyer_phone <> '' and o.buyer_phone not like '%*%')";
 
 /// Pengaman untuk database ERP: hanya bisa membaca, berhenti sendiri bila terlalu lama, dan tidak memakai lebih dari satu inti prosesor.
 pub fn connect(url: &str) -> anyhow::Result<PgPool> {
@@ -39,6 +39,9 @@ pub struct ErpOrder {
     pub ordered_at: DateTime<Utc>,
     pub shipped_at: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
+    /// `user_id` pembeli TikTok. Tidak ada di ERP.
+    #[sqlx(default)]
+    pub buyer: String,
 }
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ErpItem {
@@ -48,7 +51,7 @@ pub struct ErpItem {
     pub qty: i32,
 }
 
-fn source(platform: &str, slot: i32, crm_type: &str) -> &'static str {
+pub fn source(platform: &str, slot: i32, crm_type: &str) -> &'static str {
     match platform {
         "whatsapp" => if crm_type == "seller" { "seller" } else { "retail" },
         "shopee" => "shopee",
@@ -75,52 +78,74 @@ fn status(o: &ErpOrder) -> &'static str {
 
 /// Posisi pembacaan: `updated_at` ERP dan id pesanan terakhir yang sudah disalin.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Cursor {
+pub struct Cursor {
     at: DateTime<Utc>,
     id: i64,
 }
-async fn saved<T: for<'a> Deserialize<'a> + Send + Unpin + 'static>(db: &PgPool, key: &str) -> sqlx::Result<Option<T>> {
+impl Default for Cursor {
+    fn default() -> Self {
+        Self { at: DateTime::UNIX_EPOCH, id: 0 }
+    }
+}
+pub async fn saved<T: for<'a> Deserialize<'a> + Send + Unpin + 'static>(db: &PgPool, key: &str) -> sqlx::Result<Option<T>> {
     Ok(sqlx::query_scalar::<_, Jsonb<T>>("select value from settings where key = $1").bind(key).fetch_optional(db).await?.map(|j| j.0))
 }
-async fn keep(conn: &mut PgConnection, key: &str, value: serde_json::Value) -> sqlx::Result<()> {
+pub async fn keep(conn: &mut PgConnection, key: &str, value: serde_json::Value) -> sqlx::Result<()> {
     sqlx::query("insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value, updated_at = now()").bind(key).bind(Jsonb(value)).execute(conn).await.map(|_| ())
+}
+
+/// Sekali baca dari ERP.
+pub struct Batch {
+    pub rows: Vec<ErpOrder>,
+    pub items: Vec<ErpItem>,
+    pub next: Cursor,
+    /// Masih ada yang belum dibaca.
+    pub full: bool,
+}
+/// Pesanan yang berubah sesudah `cur` dan memenuhi `which`.
+pub async fn read(erp: &PgPool, cur: &Cursor, which: &str, limit: usize) -> sqlx::Result<Batch> {
+    let mut c = erp.acquire().await?;
+    // Jam ERP diambil sebelum membaca, supaya yang berubah selama pembacaan tidak terlewat.
+    let now: DateTime<Utc> = sqlx::query_scalar("select now()").fetch_one(&mut *c).await?;
+    // Alamat Shopee: "…, KAB. BOGOR, KECAMATAN, JAWA BARAT, ID, 16810". Alamat TikTok: "Indonesia, Jawa Barat, Kab. Bogor, …".
+    let rows: Vec<ErpOrder> = sqlx::query_as(AssertSqlSafe(format!("select o.id::bigint as id, o.order_ref as order_no, o.platform, coalesce(s.app_slot, 1)::int as slot, o.crm_type, o.buyer_name as name, o.buyer_phone as phone,
+            coalesce(case o.platform when 'whatsapp' then o.crm_meta->>'kota' when 'tiktok' then split_part(o.address, ',', 3) else initcap(split_part(o.address, ',', -5)) end, '') as city, o.courier, o.tracking_number as tracking, o.mp_status as status,
+            o.refund_completed_at is not null as refunded, round(o.subtotal)::bigint as total, o.ordered_at, o.shipped_at, o.updated_at
+        from orders o left join shops s on s.id = o.shop_id where (o.updated_at, o.id) > ($1, $2) and not o.is_demo and {which} order by o.updated_at, o.id limit {limit}")))
+        .bind(cur.at).bind(cur.id).fetch_all(&mut *c).await?;
+    let items: Vec<ErpItem> = if rows.is_empty() { vec![] } else {
+        sqlx::query_as("select order_id::bigint as order_id, name, sku, qty from order_items where order_id = any($1::int[]) order by order_id, id").bind(rows.iter().map(|r| r.id as i32).collect::<Vec<_>>()).fetch_all(&mut *c).await?
+    };
+    let full = rows.len() == limit;
+    let next = match rows.last() {
+        Some(l) if full => Cursor { at: l.updated_at, id: l.id },
+        // Sudah sampai ujung. Mundur dua menit karena transaksi ERP bisa selesai belakangan; membaca ulang pesanan yang sama tidak mengubah apa pun.
+        _ => Cursor { at: now - TimeDelta::minutes(2), id: 0 },
+    };
+    Ok(Batch { rows, items, next, full })
+}
+/// Setelah salinan pertama yang besar: tanpa ini PostgreSQL mengira tabelnya masih kosong dan harus memeriksa tiap baris, jadi layar pertama dibuka lambat.
+pub async fn settle(db: &PgPool) -> sqlx::Result<()> {
+    sqlx::query("vacuum (analyze) customers, orders, order_items").execute(db).await.map(|_| ())
 }
 
 /// Salin semua yang berubah sejak terakhir. Hasilnya jumlah pesanan yang dibaca.
 pub async fn pull(db: &PgPool, erp: &PgPool) -> anyhow::Result<usize> {
-    let mut cur = saved::<Cursor>(db, "erp_cursor").await?.unwrap_or(Cursor { at: DateTime::UNIX_EPOCH, id: 0 });
-    let mut read = 0;
+    let mut cur = saved::<Cursor>(db, "erp_cursor").await?.unwrap_or_default();
+    let mut count = 0;
     loop {
-        let mut c = erp.acquire().await?;
-        // Jam ERP diambil sebelum membaca, supaya yang berubah selama pembacaan tidak terlewat.
-        let now: DateTime<Utc> = sqlx::query_scalar("select now()").fetch_one(&mut *c).await?;
-        // Alamat Shopee: "…, KAB. BOGOR, KECAMATAN, JAWA BARAT, ID, 16810".
-        let rows: Vec<ErpOrder> = sqlx::query_as(AssertSqlSafe(format!("select o.id::bigint as id, o.order_ref as order_no, o.platform, coalesce(s.app_slot, 1)::int as slot, o.crm_type, o.buyer_name as name, o.buyer_phone as phone,
-                coalesce(case when o.platform = 'whatsapp' then o.crm_meta->>'kota' else initcap(split_part(o.address, ',', -5)) end, '') as city, o.courier, o.tracking_number as tracking, o.mp_status as status,
-                o.refund_completed_at is not null as refunded, round(o.subtotal)::bigint as total, o.ordered_at, o.shipped_at, o.updated_at
-            from orders o left join shops s on s.id = o.shop_id where (o.updated_at, o.id) > ($1, $2) and not o.is_demo and {KNOWN} order by o.updated_at, o.id limit {BATCH}")))
-            .bind(cur.at).bind(cur.id).fetch_all(&mut *c).await?;
-        let items: Vec<ErpItem> = if rows.is_empty() { vec![] } else {
-            sqlx::query_as("select order_id::bigint as order_id, name, sku, qty from order_items where order_id = any($1::int[]) order by order_id, id").bind(rows.iter().map(|r| r.id as i32).collect::<Vec<_>>()).fetch_all(&mut *c).await?
-        };
-        drop(c);
-        let full = rows.len() == BATCH;
-        read += rows.len();
-        cur = match rows.last() {
-            Some(l) if full => Cursor { at: l.updated_at, id: l.id },
-            // Sudah sampai ujung. Mundur dua menit karena transaksi ERP bisa selesai belakangan; membaca ulang pesanan yang sama tidak mengubah apa pun.
-            _ => Cursor { at: now - TimeDelta::minutes(2), id: 0 },
-        };
+        let b = read(erp, &cur, KNOWN, BATCH).await?;
+        count += b.rows.len();
+        cur = b.next;
         let mut tx = db.begin().await?;
-        store(&mut tx, &rows, items).await?;
+        store(&mut tx, &b.rows, b.items).await?;
         keep(&mut tx, "erp_cursor", serde_json::to_value(&cur)?).await?;
         tx.commit().await?;
-        if !full {
-            // Salinan pertama yang besar: tanpa ini PostgreSQL mengira tabelnya masih kosong dan harus memeriksa tiap baris, jadi layar pertama dibuka lambat.
-            if read > 5000 {
-                sqlx::query("vacuum (analyze) customers, orders, order_items").execute(db).await?;
+        if !b.full {
+            if count > 5000 {
+                settle(db).await?;
             }
-            return Ok(read);
+            return Ok(count);
         }
     }
 }
@@ -132,6 +157,7 @@ struct Known<'a> {
     key: String,
     phone_key: Option<String>,
     username: Option<String>,
+    tiktok: Option<String>,
     name: String,
     city: String,
     items: Vec<Item>,
@@ -140,10 +166,13 @@ fn known(o: &ErpOrder, items: Vec<Item>) -> Option<Known<'_>> {
     let (name, city) = (o.name.trim(), o.city.trim());
     let phone_key = phone::key(&o.phone);
     let username = (phone_key.is_none() && o.platform == "shopee" && !name.is_empty() && !name.contains('*')).then(|| name.to_string());
-    let key = phone_key.clone().or_else(|| username.as_ref().map(|u| format!("shopee:{u}")))?;
+    let tiktok = (phone_key.is_none() && o.platform == "tiktok" && !o.buyer.is_empty()).then(|| o.buyer.clone());
+    let key = phone_key.clone().or_else(|| username.as_ref().map(|u| format!("shopee:{u}"))).or_else(|| tiktok.as_ref().map(|t| format!("tiktok:{t}")))?;
+    // "P***i A***hra" masih membantu mengenali pembeli TikTok, "*****" tidak.
+    let hidden = name.contains('*') && !(tiktok.is_some() && name.chars().any(char::is_alphabetic));
     Some(Known {
-        o, key, phone_key, username, items,
-        name: if name.is_empty() || name.contains('*') { "Customer".into() } else { name.chars().take(120).collect() },
+        o, key, phone_key, username, tiktok, items,
+        name: if name.is_empty() || hidden { "Customer".into() } else { name.chars().take(120).collect() },
         city: if city.contains('*') || city.chars().any(|c| c.is_ascii_digit()) { String::new() } else { city.into() },
     })
 }
@@ -171,23 +200,29 @@ pub async fn store(tx: &mut PgConnection, rows: &[ErpOrder], items: Vec<ErpItem>
     let (keys, names, cities) = (col(&|b| b.key.clone()), col(&|b| b.name.clone()), col(&|b| b.city.clone()));
     // Nomor yang disensor toko tidak disimpan.
     let phones = col(&|b| if b.phone_key.is_some() { b.o.phone.trim().into() } else { String::new() });
-    sqlx::query("insert into customers (phone_key, username, name, phone, channel, city) select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[]) on conflict (buyer_key) do nothing")
-        .bind(buyers.iter().map(|b| b.phone_key.clone()).collect::<Vec<_>>()).bind(buyers.iter().map(|b| b.username.clone()).collect::<Vec<_>>())
+    sqlx::query("insert into customers (phone_key, username, tiktok_id, name, phone, channel, city) select k, u, t, case when t is not null and n = 'Customer' then 'Pembeli TikTok ' || right(t, 6) else n end, p, ch, c
+            from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) b (k, u, t, n, p, ch, c) on conflict (buyer_key) do nothing")
+        .bind(buyers.iter().map(|b| b.phone_key.clone()).collect::<Vec<_>>()).bind(buyers.iter().map(|b| b.username.clone()).collect::<Vec<_>>()).bind(buyers.iter().map(|b| b.tiktok.clone()).collect::<Vec<_>>())
         .bind(&names).bind(&phones).bind(col(&ch)).bind(&cities).execute(&mut *tx).await?;
-    sqlx::query("update customers c set phone = t.p, name = case when c.name_edited or t.n = 'Customer' then c.name else t.n end, city = coalesce(nullif(t.c, ''), c.city)
+    sqlx::query("update customers c set phone = t.p, name = case when c.name_edited or c.tiktok_name is not null or t.n = 'Customer' then c.name else t.n end, city = coalesce(nullif(t.c, ''), c.city)
         from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::timestamptz[]) t(k, n, p, c, at) where c.buyer_key = t.k and (c.last_order_at is null or t.at >= c.last_order_at)
-        and (c.phone, c.name, c.city) is distinct from (t.p, case when c.name_edited or t.n = 'Customer' then c.name else t.n end, coalesce(nullif(t.c, ''), c.city))")
+        and (c.phone, c.name, c.city) is distinct from (t.p, case when c.name_edited or c.tiktok_name is not null or t.n = 'Customer' then c.name else t.n end, coalesce(nullif(t.c, ''), c.city))")
         .bind(&keys).bind(&names).bind(&phones).bind(&cities).bind(buyers.iter().map(|b| b.o.ordered_at).collect::<Vec<_>>()).execute(&mut *tx).await?;
+
+    let tiktok: Vec<String> = buyers.iter().filter_map(|b| b.tiktok.clone()).collect();
+    if !tiktok.is_empty() {
+        name_tiktok(&mut *tx, &tiktok).await?;
+    }
 
     let row = |f: &dyn Fn(&Known) -> String| list.iter().map(f).collect::<Vec<_>>();
     // Yang tidak berubah tidak ditulis ulang, supaya ringkasan belanja pelanggan tidak dihitung ulang percuma.
     let changed: Vec<(i64, i64)> = sqlx::query_as("insert into orders as o (channel, order_no, customer_id, total, summary, ordered_at, status, cancelled, courier, tracking, shipped_at, erp_id, auto)
-        select t.ch, t.no, c.id, t.total, t.s, t.at, t.st, t.st in ('unpaid', 'cancelled', 'refund'), t.co, t.tr, t.sh, t.erp, true
+        select t.ch, t.no, c.id, t.total, t.s, t.at, t.st, t.st in ('unpaid', 'cancelled', 'refund'), t.co, t.tr, t.sh, t.erp, c.tiktok_id is null
         from unnest($1::text[], $2::text[], $3::text[], $4::bigint[], $5::text[], $6::timestamptz[], $7::text[], $8::text[], $9::text[], $10::timestamptz[], $11::bigint[]) t(ch, no, k, total, s, at, st, co, tr, sh, erp) join customers c on c.buyer_key = t.k
         on conflict (channel, order_no) do update set customer_id = excluded.customer_id, total = excluded.total, summary = excluded.summary, ordered_at = excluded.ordered_at, dated = true, status = excluded.status, cancelled = excluded.cancelled,
-            courier = excluded.courier, tracking = excluded.tracking, shipped_at = excluded.shipped_at, erp_id = excluded.erp_id, auto = true
+            courier = excluded.courier, tracking = excluded.tracking, shipped_at = excluded.shipped_at, erp_id = excluded.erp_id, auto = excluded.auto
         where (o.customer_id, o.total, o.summary, o.ordered_at, o.status, o.courier, o.tracking, o.shipped_at, o.erp_id, o.auto)
-            is distinct from (excluded.customer_id, excluded.total, excluded.summary, excluded.ordered_at, excluded.status, excluded.courier, excluded.tracking, excluded.shipped_at, excluded.erp_id, true)
+            is distinct from (excluded.customer_id, excluded.total, excluded.summary, excluded.ordered_at, excluded.status, excluded.courier, excluded.tracking, excluded.shipped_at, excluded.erp_id, excluded.auto)
         returning o.id, o.erp_id")
         .bind(row(&ch)).bind(row(&|k| k.o.order_no.clone())).bind(row(&|k| k.key.clone())).bind(list.iter().map(|k| k.o.total.max(0)).collect::<Vec<_>>()).bind(row(&|k| summary(&k.items)))
         .bind(list.iter().map(|k| k.o.ordered_at).collect::<Vec<_>>()).bind(row(&|k| status(k.o).into())).bind(row(&|k| k.o.courier.trim().into())).bind(row(&|k| k.o.tracking.trim().into()))
@@ -209,6 +244,13 @@ pub async fn store(tx: &mut PgConnection, rows: &[ErpOrder], items: Vec<ErpItem>
     }
     sqlx::query("insert into order_items (order_id, sku, name, qty) select * from unnest($1::bigint[], $2::text[], $3::text[], $4::int[])").bind(io).bind(sku).bind(name).bind(qty).execute(&mut *tx).await?;
     Ok(())
+}
+
+/// Username dari chat menjadi nama pembeli TikTok, seperti username pembeli Shopee.
+pub async fn name_tiktok(conn: &mut PgConnection, ids: &[String]) -> sqlx::Result<()> {
+    sqlx::query("update customers c set tiktok_name = h.name, name = case when c.name_edited then c.name else h.name end
+        from (select distinct on (user_id) user_id, name from shop_chats where user_id = any($1) and name <> '' order by user_id, last_at desc, id desc) h
+        where c.tiktok_id = h.user_id and c.tiktok_name is distinct from h.name").bind(ids).execute(conn).await.map(|_| ())
 }
 
 /// Pesanan WhatsApp yang dihapus di ERP ikut dihapus. Daftar kosong dianggap gangguan, bukan semua pesanan hilang.
@@ -293,9 +335,19 @@ pub struct ErpState {
 }
 async fn state(_: User, State(st): State<AppState>) -> ApiResult<Json<ErpState>> {
     let (note, coverage) = tokio::try_join!(saved::<Note>(&st.db, "erp_sync"), saved::<Vec<ErpCoverage>>(&st.db, "erp_coverage"))?;
-    let counts = cache::json::<(i64, i64), sqlx::Error>(&st, "erp".into(), sqlx::query_as("select count(*), count(distinct customer_id) from orders where erp_id is not null").fetch_one(&st.db)).await?;
-    let (orders, customers): (i64, i64) = serde_json::from_slice(&counts).expect("JSON");
-    Ok(Json(ErpState { connected: st.erp.is_some(), at: note.as_ref().map(|n| n.at), error: note.and_then(|n| n.error), orders, customers, coverage: coverage.unwrap_or_default() }))
+    type Counts = (Vec<(String, i64)>, i64);
+    let counts = cache::json::<Counts, sqlx::Error>(&st, "erp".into(), async {
+        let orders = sqlx::query_as("select channel, count(*) from orders where erp_id is not null group by channel").fetch_all(&st.db);
+        let customers = sqlx::query_scalar("select count(*) from customers c where exists (select 1 from orders o where o.customer_id = c.id and o.erp_id is not null)").fetch_one(&st.db);
+        tokio::try_join!(orders, customers)
+    }).await?;
+    let (by, customers): Counts = serde_json::from_slice(&counts).expect("JSON");
+    let mut coverage = coverage.unwrap_or_default();
+    // Pembeli TikTok dikenali di sini, bukan dari isi ERP.
+    for c in coverage.iter_mut().filter(|c| c.channel.starts_with("tiktok")) {
+        c.known = by.iter().find(|b| b.0 == c.channel).map_or(0, |b| b.1.min(c.orders));
+    }
+    Ok(Json(ErpState { connected: st.erp.is_some(), at: note.as_ref().map(|n| n.at), error: note.and_then(|n| n.error), orders: by.iter().map(|b| b.1).sum(), customers, coverage }))
 }
 pub fn router() -> Router<AppState> {
     Router::new().route("/erp", get(state))
@@ -306,7 +358,7 @@ mod tests {
     use super::*;
     fn order(platform: &str, name: &str, phone: &str, status: &str) -> ErpOrder {
         let t = DateTime::UNIX_EPOCH;
-        ErpOrder { id: 1, order_no: "A".into(), platform: platform.into(), slot: 1, crm_type: "retail".into(), name: name.into(), phone: phone.into(), city: "Kab. Bogor".into(), courier: String::new(), tracking: String::new(), status: status.into(), refunded: false, total: 1, ordered_at: t, shipped_at: None, updated_at: t }
+        ErpOrder { id: 1, order_no: "A".into(), platform: platform.into(), slot: 1, crm_type: "retail".into(), name: name.into(), phone: phone.into(), city: "Kab. Bogor".into(), courier: String::new(), tracking: String::new(), status: status.into(), refunded: false, total: 1, ordered_at: t, shipped_at: None, updated_at: t, buyer: String::new() }
     }
     #[test]
     fn pembeli_dikenali_dari_nomor_atau_username() {
@@ -315,6 +367,9 @@ mod tests {
         assert_eq!(key(&order("whatsapp", "Sari", "0812-3456-7890", "UNPAID")).as_deref(), Some("81234567890"));
         assert_eq!(key(&order("shopee", "s***u", "******21", "COMPLETED")), None);
         assert_eq!(key(&order("tiktok", "Sari", "(+62)812*****90", "COMPLETED")), None, "nama TikTok bukan pengenal");
+        let tiktok = |name: &str| known(&ErpOrder { buyer: "7494000000000123456".into(), ..order("tiktok", name, "(+62)812*****90", "COMPLETED") }, vec![]).map(|k| (k.key, k.name));
+        assert_eq!(tiktok("P***i A***"), Some(("tiktok:7494000000000123456".into(), "P***i A***".into())));
+        assert_eq!(tiktok("*****").unwrap().1, "Customer");
     }
     #[test]
     fn status_marketplace() {

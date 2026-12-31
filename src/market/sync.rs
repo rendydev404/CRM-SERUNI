@@ -75,7 +75,7 @@ async fn pull(st: &AppState, c: &Client<'_>, shop: &Shop) -> anyhow::Result<bool
 async fn catch_up(db: &PgPool, c: &Client<'_>, shop: &Shop) -> anyhow::Result<()> {
     let old: Vec<(i64, String, String)> = sqlx::query_as("select id, remote_id, buyer_id from shop_chats where channel = $1 and shop_id = $2 and last_remote = '' order by last_at desc, id desc limit 2").bind(channel(shop)).bind(shop.id).fetch_all(db).await?;
     for (id, remote, buyer) in old {
-        let mut v = Conversation { id: remote, buyer_id: buyer, name: String::new(), last_id: "-".into(), last_at: Utc::now() };
+        let mut v = Conversation { id: remote, buyer_id: buyer, user_id: String::new(), name: String::new(), last_id: "-".into(), last_at: Utc::now() };
         match c.messages(&v, true).await {
             Ok(found) => {
                 v.last_id = found.last().map_or("-".into(), |m| m.id.clone());
@@ -111,9 +111,12 @@ async fn robots(db: &PgPool, c: &Shopee<'_>, v: &Conversation) -> anyhow::Result
 
 pub async fn store(db: &PgPool, channel: &str, shop: i32, v: &Conversation, found: &[Message]) -> sqlx::Result<()> {
     let mut tx = db.begin().await?;
-    let chat: i64 = sqlx::query_scalar("insert into shop_chats as c (channel, shop_id, remote_id, buyer_id, name, last_at) values ($1, $2, $3, $4, $5, $6)
-        on conflict (channel, remote_id) do update set name = case when excluded.name = '' then c.name else excluded.name end returning id")
-        .bind(channel).bind(shop).bind(&v.id).bind(&v.buyer_id).bind(&v.name).bind(v.last_at).fetch_one(&mut *tx).await?;
+    let chat: i64 = sqlx::query_scalar("insert into shop_chats as c (channel, shop_id, remote_id, buyer_id, name, last_at, user_id) values ($1, $2, $3, $4, $5, $6, nullif($7, ''))
+        on conflict (channel, remote_id) do update set name = case when excluded.name = '' then c.name else excluded.name end, user_id = coalesce(excluded.user_id, c.user_id) returning id")
+        .bind(channel).bind(shop).bind(&v.id).bind(&v.buyer_id).bind(&v.name).bind(v.last_at).bind(&v.user_id).fetch_one(&mut *tx).await?;
+    if !v.user_id.is_empty() {
+        crate::erp::name_tiktok(&mut tx, std::slice::from_ref(&v.user_id)).await?;
+    }
     let by: Vec<&str> = found.iter().map(|m| match m.from { From::Buyer => "customer", From::System => "system", From::Shop => "admin" }).collect();
     // Pesan toko yang id-nya tercatat di ai_replies adalah tulisan AI, sisanya tulisan admin di aplikasinya.
     let added: Vec<(String, DateTime<Utc>)> = sqlx::query_as("insert into shop_messages (chat_id, remote_id, by, kind, text, item_id, at, media, card)
@@ -274,15 +277,20 @@ pub async fn context(db: &PgPool, erp: Option<&PgPool>, t: &Target, until: Optio
     let open: Vec<&Row> = rows[from..].iter().filter(|r| r.1 == "customer").collect();
     let question = open.iter().map(|r| r.3.as_str()).collect::<Vec<_>>().join("\n");
     let before = rows[..from].iter().rev().filter(|r| r.1 == "customer").take(2).map(|r| r.3.as_str()).collect::<Vec<_>>().join(" ");
-    // Nomor pesanan yang dikirim pembeli di chat. Di TikTok ini satu-satunya penghubung ke pesanannya.
-    let numbers: Vec<String> = rows.iter().filter_map(|r| Some(r.3.strip_prefix("[Pesanan ")?.split(']').next()?.trim().to_string())).collect();
+    // Nomor pesanan yang dikirim pembeli di chat.
+    let mut numbers: Vec<String> = rows.iter().filter_map(|r| Some(r.3.strip_prefix("[Pesanan ")?.split(']').next()?.trim().to_string())).collect();
     let mut orders: Vec<(String, i64)> = sqlx::query_as("select to_char(o.ordered_at at time zone 'Asia/Jakarta', 'YYYY-MM-DD') || ', status ' || coalesce(o.status, 'tidak diketahui') || coalesce(', kurir ' || nullif(o.courier, ''), '') || coalesce(', resi ' || nullif(o.tracking, ''), '') || ': ' || coalesce(left(o.summary, 220), ''), o.total
-        from orders o where o.id in (select x.id from orders x join customers c on c.id = x.customer_id where c.username = $1 and $2 = 'shopee' union all select x.id from orders x where x.channel = $2 and x.order_no = any($3))
+        from orders o where o.id in (select x.id from orders x join customers c on c.id = x.customer_id where c.username = $1 and $2 = 'shopee' union all select x.id from orders x where x.channel = $2 and $2 = 'shopee' and x.order_no = any($3))
         order by o.ordered_at desc, o.id desc limit 4").bind(&t.name).bind(&t.channel).bind(&numbers).fetch_all(db).await?;
     if t.channel == "tiktok" {
-        orders.extend(card::tiktok_orders(erp, &numbers).await.into_iter().map(|(no, o)| {
+        // Ditambah pesanan terbaru orang ini, walau nomornya tidak ia sebut. Keadaannya dibaca dari ERP, yang membedakan "sudah sampai" dari "sedang dikirim".
+        let own: Vec<String> = sqlx::query_scalar("select o.order_no from shop_chats h join customers c on c.tiktok_id = h.user_id join orders o on o.customer_id = c.id where h.id = $1 order by o.ordered_at desc, o.id desc limit 4").bind(t.id).fetch_all(db).await?;
+        numbers.extend(own);
+        numbers.sort();
+        numbers.dedup();
+        orders.extend(card::tiktok_orders(erp, &numbers).await.into_iter().take(4).map(|(no, day, o)| {
             let state = match o.status.as_str() { "unpaid" => "belum dibayar", "paid" => "sudah dibayar, sedang disiapkan toko", "packed" => "sudah dikemas, menunggu diambil kurir", "shipped" => "sedang dikirim kurir", "delivered" => "sudah sampai", "completed" => "selesai", "cancelled" => "dibatalkan", _ => "tidak diketahui" };
-            (format!("{no}, status {state}: {}", o.summary), o.total)
+            (format!("{day}, nomor {no}, status {state}: {}", o.summary), o.total)
         }));
     }
     let c = Context {
@@ -437,7 +445,7 @@ async fn rescue(st: &AppState, c: &Client<'_>, shop: &Shop, auto: bool) -> anyho
     Ok(())
 }
 async fn send(st: &AppState, c: &Client<'_>, t: &Target, question: i64, text: &str, d: &brain::Decision) -> anyhow::Result<()> {
-    let v = Conversation { id: t.remote_id.clone(), buyer_id: t.buyer_id.clone(), name: String::new(), last_id: String::new(), last_at: Utc::now() };
+    let v = Conversation { id: t.remote_id.clone(), buyer_id: t.buyer_id.clone(), user_id: String::new(), name: String::new(), last_id: String::new(), last_at: Utc::now() };
     store(&st.db, &t.channel, t.shop_id, &v, &c.messages(&v, false).await?).await?;
     let same: bool = sqlx::query_scalar("select last_by = 'customer' and coalesce(paused_until < now(), true) and (select max(id) from shop_messages where chat_id = c.id and by = 'customer') = $2 from shop_chats c where id = $1").bind(t.id).bind(question).fetch_one(&st.db).await?;
     if !same || mode(&st.db, &t.channel).await? != "auto" {

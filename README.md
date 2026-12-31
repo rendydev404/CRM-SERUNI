@@ -33,11 +33,11 @@ Mengubah tampilan: biarkan server menyala, lalu `pnpm dev` di folder `web` dan b
 | --- | --- | --- |
 | Shopee | username | Tidak, nomornya disensor. Ada tombol ke profil Shopee |
 | WhatsApp Retail dan Seller | nomor HP | Ya |
-| TikTok Shop | tidak bisa (nama dan nomor disensor) | Tidak. Jumlahnya tetap tampil di menu Impor |
+| TikTok Shop | `user_id` dari API TikTok (`src/market/buyers.rs`), ditambah username bila pernah chat | Tidak, nomornya disensor. Ada tombol ke chat TikTok-nya |
 
 ## Layar Chat
 
-Percakapan nomor resmi disalin dari mesin ChatGerCep Seruni, dan balasan admin dikirim lewat mesin itu supaya AI-nya berhenti dulu di chat tersebut. Pesan otomatis dari CRM ikut tampil, juga untuk customer yang belum pernah membalas. Halaman Chat > Kontak mengatur siapa yang dibalas AI; aturannya disimpan di ChatGerCep. Isi `CHATGERCEP_*` di `.env`. Untuk mencobanya dengan percakapan fiktif: `node tools/chat-tiruan.mjs`.
+Percakapan nomor resmi disalin dari mesin ChatGerCep Seruni, dan balasan admin dikirim lewat mesin itu supaya AI-nya berhenti dulu di chat tersebut. Pesan otomatis dari CRM ikut tampil, juga untuk customer yang belum pernah membalas. Halaman Chat > Kontak mengatur siapa yang dibalas AI; aturannya disimpan di ChatGerCep. Sakelar **Balasan AI WhatsApp** di halaman Chat mematikan semua balasan AI nomor itu; pesan otomatis berbayar tidak terpengaruh. Isi `CHATGERCEP_*` di `.env`. Untuk mencobanya dengan percakapan fiktif: `node tools/chat-tiruan.mjs`.
 
 ## Server produksi
 

@@ -1,10 +1,10 @@
 //! Layar Chat: percakapan nomor WhatsApp resmi yang dijawab AI ChatGerCep, dan balasan admin.
 //! Isinya disalin dari ChatGerCep: hanya percakapan yang berubah yang diambil.
-use crate::{auth::User, chatgercep::{self as cg, Conversation, Rejected}, config::ChatGercep, customers::like, error::{ApiResult, AppError}, phone, state::AppState};
+use crate::{auth::{Admin, User}, chatgercep::{self as cg, Conversation, Rejected}, config::ChatGercep, customers::like, error::{ApiResult, AppError}, phone, state::AppState};
 use axum::{Json, Router, extract::{Path, Query, State}, http::StatusCode, routing::{get, post, put}};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, Postgres, QueryBuilder};
+use sqlx::{PgConnection, Postgres, QueryBuilder, types::Json as Jsonb};
 use std::{collections::HashMap, time::{Duration, Instant}};
 use ts_rs::TS;
 
@@ -81,7 +81,7 @@ pub async fn sync(st: &AppState, force: bool) -> Result<bool, Rejected> {
     result
 }
 #[derive(Debug, thiserror::Error)]
-#[error("{0:?}")]
+#[error("{}", .0.text)]
 struct PullError(Rejected);
 impl From<Rejected> for PullError {
     fn from(e: Rejected) -> Self {
@@ -188,14 +188,54 @@ pub async fn note(db: &sqlx::PgPool, customers: &[i64]) -> sqlx::Result<()> {
         on conflict (phone_key) do update set crm_id = excluded.crm_id, crm_at = excluded.crm_at"))).bind(customers).execute(db).await.map(|_| ())
 }
 
+/// Sakelar "AI membalas chat WhatsApp". Tidak menyentuh pesan otomatis berbayar (wa.rs), yang dikirim lewat SendWia.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Bot {
+    on: bool,
+    /// Dipilih saat ChatGerCep belum tersambung: diterapkan begitu tersambung.
+    pending: bool,
+}
+async fn bot(db: &sqlx::PgPool) -> sqlx::Result<Bot> {
+    Ok(sqlx::query_scalar::<_, Jsonb<Bot>>("select value from settings where key = 'wa_ai'").fetch_optional(db).await?.map_or(Bot { on: true, pending: false }, |b| b.0))
+}
+/// `old`: hanya bila belum diubah orang lain sejak dibaca.
+async fn save_bot(db: &sqlx::PgPool, new: Bot, old: Option<Bot>) -> sqlx::Result<()> {
+    sqlx::query("insert into settings (key, value) values ('wa_ai', $1) on conflict (key) do update set value = excluded.value, updated_at = now() where $2::jsonb is null or settings.value = $2").bind(Jsonb(new)).bind(old.map(Jsonb)).execute(db).await.map(|_| ())
+}
+/// Samakan sakelarnya: pilihan yang tertunda diterapkan, selain itu mengikuti ChatGerCep.
+pub async fn align(st: &AppState, c: &ChatGercep) -> anyhow::Result<()> {
+    let old = bot(&st.db).await?;
+    let new = if old.pending {
+        cg::set_bot(&st.http, c, old.on).await.map_err(PullError)?;
+        Bot { pending: false, ..old }
+    } else {
+        Bot { on: cg::bot(&st.http, c).await.map_err(PullError)?, pending: false }
+    };
+    if new != old {
+        save_bot(&st.db, new, Some(old)).await?;
+        st.tell("chat");
+    }
+    Ok(())
+}
+async fn set_bot(Admin(me): Admin, State(st): State<AppState>, Json(input): Json<ChatAiInput>) -> ApiResult<StatusCode> {
+    if let Some(c) = &st.cfg.chat {
+        cg::set_bot(&st.http, c, input.on).await?;
+    }
+    save_bot(&st.db, Bot { on: input.on, pending: st.cfg.chat.is_none() }, None).await?;
+    tracing::info!("balasan AI WhatsApp: {} oleh pengguna {}", input.on, me.id);
+    st.tell("chat");
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Menyalin begitu ada kabar dari webhook, walau layarnya tidak dibuka. Tanpa kabar, tetap diperiksa sesekali untuk yang terlewat.
 pub async fn worker(st: AppState) {
-    if st.cfg.chat.is_none() {
-        return;
-    }
+    let Some(c) = &st.cfg.chat else { return };
     // tries: sisa percobaan mencari pesan yang dikabarkan webhook. 0 = pemeriksaan berkala.
     let (mut last, mut left, mut tries) = (String::new(), false, 0);
     loop {
+        if tries == 0 && let Err(e) = align(&st, c).await {
+            tracing::warn!("sakelar AI WhatsApp: {e}");
+        }
         let now = sync(&st, tries > 0).await;
         let problem = now.as_ref().err().map(|e| e.text.clone()).unwrap_or_default();
         if problem != last && !problem.is_empty() {
@@ -279,6 +319,8 @@ pub struct ChatPage {
     pub waiting: i64,
     /// Kunci ChatGerCep sudah dipasang di server.
     pub connected: bool,
+    /// Sakelar utama balasan AI WhatsApp.
+    pub ai_on: bool,
     /// Sebab chat terbaru tidak bisa diambil. Yang sudah tersimpan tetap tampil.
     pub problem: Option<String>,
 }
@@ -300,10 +342,10 @@ async fn list(_: User, State(st): State<AppState>, Query(q): Query<ChatQuery>) -
     }
     b.push(" order by ch.sort_at desc, ch.id desc limit ").push_bind(limit + 1);
     let rows = b.build_query_as().fetch_all(&st.db);
-    let (mut rows, waiting): (Vec<ChatRow>, i64) = tokio::try_join!(rows, waiting(&st.db))?;
+    let (mut rows, waiting, bot): (Vec<ChatRow>, i64, Bot) = tokio::try_join!(rows, waiting(&st.db), bot(&st.db))?;
     let more = rows.len() as i64 > limit;
     rows.truncate(limit as usize);
-    Ok(Json(ChatPage { rows, more, waiting, connected: st.cfg.chat.is_some(), problem }))
+    Ok(Json(ChatPage { rows, more, waiting, connected: st.cfg.chat.is_some(), ai_on: bot.on, problem }))
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, TS)]
@@ -342,6 +384,8 @@ pub struct ChatThread {
     pub reply_until: Option<DateTime<Utc>>,
     /// Customer pernah mengirim pesan.
     pub replied: bool,
+    /// Sakelar utama balasan AI WhatsApp.
+    pub ai_on: bool,
 }
 #[derive(Debug, Default, Deserialize)]
 pub struct ThreadQuery {
@@ -362,7 +406,7 @@ async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
     let at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>("select customer_at from chats where id = $1").bind(id).fetch_one(&st.db);
     let customer = sqlx::query_as::<_, ChatCustomer>("select c.id, c.orders_count, c.total_spent, c.last_order_at, (select summary from orders o where o.customer_id = c.id and not o.cancelled order by o.ordered_at desc, o.id desc limit 1) as last_summary from customers c where c.id = $1").bind(chat.customer_id).fetch_optional(&st.db);
     let sent = sqlx::query_as::<_, ChatMessage>(sqlx::AssertSqlSafe(format!("select -id as id, 'crm' as by, body as text, case when status = 'failed' then error end as error, status, true as template, sent_at as at from wa_messages where customer_id = $1 and {SHOWN}"))).bind(chat.customer_id).fetch_all(&st.db);
-    let (mut messages, at, customer, sent) = tokio::try_join!(messages, at, customer, sent)?;
+    let (mut messages, at, customer, sent, bot) = tokio::try_join!(messages, at, customer, sent, bot(&st.db))?;
     let more = messages.len() as i64 > limit;
     messages.truncate(limit as usize);
     messages.reverse();
@@ -370,7 +414,7 @@ async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
     messages.extend(sent.into_iter().filter(|s| !more || oldest.is_some_and(|o| o <= s.at)));
     messages.sort_by_key(|m| m.at);
     let reply_until = at.map(|a| a + TimeDelta::hours(WINDOW_HOURS)).filter(|t| *t > Utc::now());
-    Ok(ChatThread { chat, customer, messages, more, reply_until, replied: at.is_some() })
+    Ok(ChatThread { chat, customer, messages, more, reply_until, replied: at.is_some(), ai_on: bot.on })
 }
 
 pub fn client(st: &AppState) -> ApiResult<&ChatGercep> {
@@ -446,6 +490,7 @@ async fn switch(_: User, State(st): State<AppState>, Path(id): Path<i64>, Json(i
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/chats", get(list))
+        .route("/chat-ai", put(set_bot))
         .route("/chats/{id}", get(show))
         .route("/chats/{id}/reply", post(reply))
         .route("/chats/{id}/ai", put(switch))

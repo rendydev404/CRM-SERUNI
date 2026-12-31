@@ -302,14 +302,14 @@ async fn tiktok_per_toko_dan_nomor_pesanan(pool: PgPool) {
     let t: Target = sqlx::query_as("select id, channel, shop_id, remote_id, buyer_id, name from shop_chats").fetch_one(&pool).await.unwrap();
     let (c, _) = context(&pool, None, &t, None).await.unwrap();
     assert_eq!(c.products.iter().map(|p| p.price).collect::<Vec<_>>(), [50_000]);
-    assert_eq!(c.orders.len(), 1);
+    assert_eq!(c.orders.len(), 0);
     assert_eq!(catalog(&pool, "tiktok", None).await.unwrap().len(), 2);
     // Pesanan TikTok dibaca dari ERP.
-    sqlx::raw_sql("create schema erp; create table erp.orders (id int, platform text, order_ref text, mp_status text, subtotal numeric); create table erp.order_items (id int, order_id int, name text, qty int);
+    sqlx::raw_sql("create schema erp; create table erp.orders (id int, platform text, order_ref text, mp_status text, subtotal numeric, ordered_at timestamptz default '2026-12-30 03:00+00'); create table erp.order_items (id int, order_id int, name text, qty int);
         insert into erp.orders values (1, 'tiktok', '588', 'AWAITING_COLLECTION', 109000.00), (2, 'shopee', '588', 'COMPLETED', 1); insert into erp.order_items values (1, 1, 'Day Cream', 2), (2, 1, 'Toner', 1)").execute(&pool).await.unwrap();
     let erp = PgPool::connect_with(pool.connect_options().as_ref().clone().options([("search_path", "erp")])).await.unwrap();
     let (c, _) = context(&pool, Some(&erp), &t, None).await.unwrap();
-    assert_eq!(c.orders.last().unwrap(), &("588, status sudah dikemas, menunggu diambil kurir: Day Cream x2; Toner".to_string(), 109_000));
+    assert_eq!(c.orders.last().unwrap(), &("2026-12-30, nomor 588, status sudah dikemas, menunggu diambil kurir: Day Cream x2; Toner".to_string(), 109_000));
 }
 
 #[sqlx::test]
@@ -335,4 +335,67 @@ async fn chat_lama_dicicil(pool: PgPool) {
     let rows: Vec<(String, String)> = sqlx::query_as("select name, last_remote from shop_chats where remote_id in ('60', '61') order by remote_id").fetch_all(&pool).await.unwrap();
     assert_eq!(rows, [("lama".to_string(), "600".to_string()), ("kosong".into(), "-".into())]);
     assert_eq!(sqlx::query_scalar::<_, String>("select card->>'kind' from shop_messages where remote_id = '600'").fetch_one(&pool).await.unwrap(), "photo");
+}
+
+/// Pembeli yang sama belanja di dua toko: dikenali dari `user_id`, dan tersambung ke chatnya.
+#[sqlx::test]
+async fn pembeli_tiktok_dikenali_dari_pesanan_dan_chat(pool: PgPool) {
+    use crm::market::{buyers, sync::{Target, context}};
+    let calls = Arc::new(Mutex::new(Vec::<usize>::new()));
+    let seen = calls.clone();
+    let orders = move |Query(q): Query<HashMap<String, String>>| async move {
+        let ids: Vec<&str> = q["ids"].split(',').collect();
+        seen.lock().unwrap().push(ids.len());
+        // 588-0 dan 588-1: satu orang di dua toko. HILANG tidak lagi diberikan TikTok.
+        let rows: Vec<Value> = ids.iter().filter(|i| !i.contains("HILANG")).map(|i| json!({"id": i, "user_id": if *i == "588-0" || *i == "599-1" { "7494000000000111111".to_string() } else { format!("74940000001{:08}", i[4..].parse::<u32>().unwrap()) }})).collect();
+        Json(json!({"code": 0, "data": {"orders": rows}}))
+    };
+    let chats = |Query(q): Query<HashMap<String, String>>| async move {
+        let one = |id: &str, user: &str, name: &str| json!({"id": id, "participants": [{"role": "BUYER", "im_user_id": "9", "user_id": user, "nickname": name}], "latest_message": {"id": "1", "create_time": NOW()}});
+        Json(json!({"code": 0, "data": if q.contains_key("page_token") { json!({"conversations": [one("b", "7494000000100000005", "anggrek")]}) } else { json!({"conversations": [one("a", "7494000000000111111", "mawar.melati")], "next_page_token": "2"}) }}))
+    };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, Router::new().route("/order/202309/orders", get(orders)).route("/customer_service/202309/conversations", get(chats))).await.unwrap() });
+    let mut cfg = Config::for_test();
+    let app = |n: i32| (n, TiktokApp { base: base.clone(), key: "a".into(), secret: "b".into() });
+    cfg.market = Some(Market { erp_key: "erp".into(), shopee: None, tiktok: vec![app(1), app(2)] });
+    sqlx::raw_sql("create schema erp; create table erp.crm_toko as select id, 'tiktok' as platform, 'Tik' as name, '78' as external_id, 'c' as cipher, slot as app_slot, 'token' as access_token, 9999999999 as token_expires_at from (values (2, 2), (4, 1)) v (id, slot);
+        create table erp.shops (id int, app_slot int); insert into erp.shops values (2, 2), (4, 1);
+        create table erp.orders (id serial primary key, platform text, shop_id int, order_ref text, mp_status text, buyer_name text default '', buyer_phone text default '', address text default '', courier text default '', tracking_number text default '', subtotal numeric default 0,
+            ordered_at timestamptz, shipped_at timestamptz, refund_completed_at timestamptz, is_demo boolean default false, crm_type text default 'retail', crm_meta jsonb, updated_at timestamptz default '2026-12-01');
+        create table erp.order_items (id serial primary key, order_id int, sku text default '', name text, qty int default 1);
+        insert into erp.orders (platform, shop_id, order_ref, mp_status, buyer_name, buyer_phone, address, subtotal, ordered_at) select 'tiktok', 4, '588-' || i, 'COMPLETED', '*****', '****', '*****', 39000, now() - interval '40 days' from generate_series(0, 1099) i;
+        insert into erp.orders (platform, shop_id, order_ref, mp_status, buyer_name, buyer_phone, address, subtotal, ordered_at) values ('tiktok', 2, '599-1', 'DELIVERED', 'M***r A***', '(+62)812******11', 'Indonesia, Jawa Barat, Kab. Bogor, Ci***', 55000, now() - interval '1 day'),
+            ('tiktok', 2, '599-2', 'CANCELLED', '', '', '', 20000, now()), ('tiktok', 2, '599-HILANG', 'COMPLETED', '', '', '', 1, now()), ('shopee', 1, 'SP', 'COMPLETED', 's***i', '', '', 1, now());
+        insert into erp.order_items (order_id, name) select id, 'Day Cream' from erp.orders where order_ref in ('588-0', '599-1');
+        insert into shop_chats (channel, shop_id, remote_id, buyer_id, name, last_at) values ('tiktok', 4, 'a', '9', 'mawar.melati', now()), ('tiktok', 4, 'b', '9', 'anggrek', now()), ('tiktok', 4, 'hilang', '9', 'lama', now())").execute(&pool).await.unwrap();
+    let mut st = AppState::for_test(pool.clone(), cfg).await;
+    st.erp = Some(PgPool::connect_with(pool.connect_options().as_ref().clone().options([("search_path", "erp")])).await.unwrap());
+    assert_eq!(buyers::round(&st).await.unwrap(), 1103);
+    let asked = calls.lock().unwrap().clone();
+    assert_eq!((asked.len(), asked.iter().max()), (1 + 22, Some(&50)));
+
+    type Row = (String, Option<String>, String, String, i32, i64);
+    let one = async |id: &'static str| sqlx::query_as::<_, Row>("select name, tiktok_name, city, phone, orders_count, total_spent from customers where tiktok_id = $1").bind(id).fetch_one(&pool).await.unwrap();
+    assert_eq!(one("7494000000000111111").await, ("mawar.melati".into(), Some("mawar.melati".into()), "Kab. Bogor".into(), String::new(), 2, 94_000));
+    assert_eq!(one("7494000000100000007").await, ("Pembeli TikTok 000007".into(), None, String::new(), String::new(), 1, 39_000));
+    assert_eq!(one("7494000000100000005").await.0, "anggrek");
+    // 1.100 + 2 pesanan yang masih dikenal TikTok. Pesan otomatis tidak pernah menyasar mereka, karena nomornya tidak ada.
+    let counts: (i64, i64, i64) = sqlx::query_as("select count(*), count(*) filter (where auto), count(distinct channel) from orders").fetch_one(&pool).await.unwrap();
+    assert_eq!(counts, (1102, 0, 2));
+    assert_eq!(sqlx::query_scalar::<_, String>("select user_id from shop_chats where remote_id = 'hilang'").fetch_one(&pool).await.unwrap(), "");
+
+    // AI tahu pesanan orang ini di toko mana pun, terbaru dulu, tanpa nomornya disebut.
+    let t: Target = sqlx::query_as("select id, channel, shop_id, remote_id, buyer_id, name from shop_chats where remote_id = 'a'").fetch_one(&pool).await.unwrap();
+    let (c, _) = context(&pool, st.erp.as_ref(), &t, None).await.unwrap();
+    assert_eq!(c.orders.iter().map(|o| o.0.split_once(", ").unwrap().1).collect::<Vec<_>>(), ["nomor 599-1, status sudah sampai: Day Cream", "nomor 588-0, status selesai: Day Cream"]);
+
+    // Yang hanya berganti status tidak ditanyakan lagi ke TikTok, dan nama yang tidak lagi terbaca tidak menimpa yang sudah ada.
+    calls.lock().unwrap().clear();
+    sqlx::raw_sql("update erp.orders set mp_status = 'CANCELLED', updated_at = now() where order_ref = '588-0'").execute(&pool).await.unwrap();
+    buyers::round(&st).await.unwrap();
+    assert_eq!(calls.lock().unwrap().len(), 0);
+    let r = one("7494000000000111111").await;
+    assert_eq!((r.0.as_str(), r.4, r.5), ("mawar.melati", 1, 55_000));
 }

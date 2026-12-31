@@ -8,7 +8,15 @@ phone: string,
 /**
  * Username Shopee.
  */
-username: string | null, channel: string, city: string, orders_count: number, total_spent: number, 
+username: string | null, 
+/**
+ * Username TikTok. Baru diketahui bila orangnya pernah chat.
+ */
+tiktok_name: string | null, 
+/**
+ * Chat TikTok terbarunya.
+ */
+shop_chat_id: number | null, channel: string, city: string, orders_count: number, total_spent: number, 
 /**
  * Hari kalender sejak terakhir beli. null = belum ada pesanan di data.
  */

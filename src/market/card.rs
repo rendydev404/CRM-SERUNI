@@ -64,15 +64,15 @@ pub struct CardOrder {
     pub summary: String,
 }
 
-/// Pesanan TikTok tidak disimpan di CRM, jadi dibaca langsung dari ERP. ERP yang lambat atau mati tidak boleh menahan layar chat maupun AI.
-pub async fn tiktok_orders(erp: Option<&sqlx::PgPool>, numbers: &[String]) -> Vec<(String, CardOrder)> {
+/// Pesanan TikTok langsung dari ERP, terbaru dulu: (nomor, tanggal, isi). ERP yang lambat atau mati tidak boleh menahan layar chat maupun AI.
+pub async fn tiktok_orders(erp: Option<&sqlx::PgPool>, numbers: &[String]) -> Vec<(String, String, CardOrder)> {
     let Some(erp) = erp.filter(|_| !numbers.is_empty()) else { return vec![] };
-    let q = sqlx::query_as::<_, (String, String, i64, String)>("select o.order_ref, coalesce(o.mp_status, ''), coalesce(o.subtotal, 0)::bigint, coalesce(left((select string_agg(i.name || case when i.qty > 1 then ' x' || i.qty else '' end, '; ' order by i.id) from order_items i where i.order_id = o.id), 220), '')
-        from orders o where o.platform = 'tiktok' and o.order_ref = any($1)").bind(numbers).fetch_all(erp);
+    let q = sqlx::query_as::<_, (String, String, String, i64, String)>("select o.order_ref, to_char(o.ordered_at at time zone 'Asia/Jakarta', 'YYYY-MM-DD'), coalesce(o.mp_status, ''), coalesce(o.subtotal, 0)::bigint, coalesce(left((select string_agg(i.name || case when i.qty > 1 then ' x' || i.qty else '' end, '; ' order by i.id) from order_items i where i.order_id = o.id), 220), '')
+        from orders o where o.platform = 'tiktok' and o.order_ref = any($1) order by o.ordered_at desc, o.id desc").bind(numbers).fetch_all(erp);
     match tokio::time::timeout(std::time::Duration::from_secs(2), q).await {
-        Ok(Ok(rows)) => rows.into_iter().map(|(no, status, total, summary)| {
+        Ok(Ok(rows)) => rows.into_iter().map(|(no, day, status, total, summary)| {
             let status = match status.as_str() { "UNPAID" => "unpaid", "AWAITING_SHIPMENT" | "ON_HOLD" => "paid", "AWAITING_COLLECTION" => "packed", "IN_TRANSIT" => "shipped", "DELIVERED" => "delivered", "COMPLETED" => "completed", "CANCELLED" => "cancelled", _ => "" };
-            (no, CardOrder { status: status.into(), total, summary })
+            (no, day, CardOrder { status: status.into(), total, summary })
         }).collect(),
         Ok(Err(e)) => { tracing::warn!("pesanan TikTok dari ERP: {e}"); vec![] }
         Err(_) => { tracing::warn!("pesanan TikTok dari ERP terlalu lama"); vec![] }

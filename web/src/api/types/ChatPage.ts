@@ -7,6 +7,10 @@ export type ChatPage = { rows: Array<ChatRow>, more: boolean, waiting: number,
  */
 connected: boolean, 
 /**
+ * Sakelar utama balasan AI WhatsApp.
+ */
+ai_on: boolean, 
+/**
  * Sebab chat terbaru tidak bisa diambil. Yang sudah tersimpan tetap tampil.
  */
 problem: string | null, };

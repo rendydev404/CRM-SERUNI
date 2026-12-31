@@ -19,4 +19,8 @@ reply_until: string | null,
 /**
  * Customer pernah mengirim pesan.
  */
-replied: boolean, };
+replied: boolean, 
+/**
+ * Sakelar utama balasan AI WhatsApp.
+ */
+ai_on: boolean, };

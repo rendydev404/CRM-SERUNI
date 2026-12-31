@@ -21,6 +21,7 @@ pub struct FoundCustomer {
     pub name: String,
     pub phone: String,
     pub username: Option<String>,
+    pub tiktok_name: Option<String>,
     pub city: String,
     pub channel: String,
     pub orders_count: i32,
@@ -71,9 +72,9 @@ async fn search(_: User, State(st): State<AppState>, Query(q): Query<SearchQuery
     let any = like(&text);
     let digits = phone::digits(&text).map(|d| format!("%{d}%"));
     // Nama yang diawali ketikan didahulukan, lalu yang terakhir belanja.
-    let customers = sqlx::query_as::<_, FoundCustomer>("select c.id, c.name, c.phone, c.username, c.city, c.channel, c.orders_count, c.total_spent, current_date - c.last_order_at::date as days, c.opted_out,
+    let customers = sqlx::query_as::<_, FoundCustomer>("select c.id, c.name, c.phone, c.username, c.tiktok_name, c.city, c.channel, c.orders_count, c.total_spent, current_date - c.last_order_at::date as days, c.opted_out,
             (select o.summary from orders o where o.customer_id = c.id and not o.cancelled order by o.ordered_at desc, o.id desc limit 1) as last_summary
-        from (select * from customers where name ilike $1 or username ilike $1 or phone_key like $2 order by name ilike $3 desc, last_order_at desc nulls last, id desc limit $4) c order by c.name ilike $3 desc, c.last_order_at desc nulls last, c.id desc")
+        from (select * from customers where name ilike $1 or username ilike $1 or tiktok_name ilike $1 or phone_key like $2 order by name ilike $3 desc, last_order_at desc nulls last, id desc limit $4) c order by c.name ilike $3 desc, c.last_order_at desc nulls last, c.id desc")
         .bind(&any).bind(&digits).bind(&any[1..]).bind(CUSTOMERS + 1).fetch_all(&st.db);
     // Nomor pesanan dan resi selalu memuat angka; tanpa syarat ini setiap ketikan nama ikut mencari di semua pesanan.
     let number = (text.chars().count() >= 3 && text.chars().any(|c| c.is_ascii_digit())).then(|| any.clone());

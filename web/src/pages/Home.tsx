@@ -86,21 +86,20 @@ function First({ n }: { n: Now }) {
   ] as const
   return (
     <section className="card overflow-hidden" data-tour="home">
-      <header className="bar flex min-h-12 items-center justify-between gap-4 px-4 sm:px-5">
-        <h2 className="truncate text-[16px] sm:text-[17px]">Otomasi WhatsApp</h2>
-        <Link to="/whatsapp" className="flex shrink-0 items-center gap-1 text-[13.5px] font-semibold hover:underline">
+      <header className="flex items-center justify-between gap-4 px-4 pt-4 sm:px-6 sm:pt-5">
+        <h2 className="truncate text-[15px]">Otomasi WhatsApp</h2>
+        <Link to="/whatsapp" className="link flex shrink-0 items-center gap-1 text-[13.5px]">
           Lihat semua <ChevronRight size={16} />
         </Link>
       </header>
-      <div className="grid grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 p-2 sm:p-3 xl:grid-cols-4">
         {items.map(([Icon, label, value, note, link]) => (
-          <Link key={label} {...link} className="flex gap-3.5 p-4 hover:bg-(--softer) max-sm:flex-col max-sm:gap-2 sm:p-5">
-            <span className="tile">
-              <Icon size={22} strokeWidth={1.8} />
-            </span>
+          <Link key={label} {...link} className="rounded-xl p-2 transition-colors hover:bg-(--softer) sm:p-3">
             <span className="min-w-0">
-              <span className="block text-[13.5px] font-medium text-muted">{label}</span>
-              <span className={cx('num block text-[27px] leading-tight font-bold', label === 'Gagal' && value > 0 && 'text-bad')}>{angka(value)}</span>
+              <span className="flex items-center gap-1.5 text-[13px] font-medium text-muted">
+                <Icon size={15} strokeWidth={2} /> {label}
+              </span>
+              <span className={cx('num mt-1 block text-[30px] leading-tight font-bold tracking-tight', label === 'Gagal' && value > 0 && 'text-bad')}>{angka(value)}</span>
               <span className="block text-[13px] text-muted">{note}</span>
             </span>
           </Link>
@@ -181,7 +180,7 @@ function Progress({ greet }: { greet: ReactNode }) {
       ) : (
         <div className={cx('grid items-start gap-5 xl:grid-cols-[1.7fr_1fr]', q.isPlaceholderData && 'opacity-60')}>
           <div className="grid gap-5">
-            <Card title="Belanja customer yang dikenali" note="Pesanan yang data pembelinya disensor, seperti dari TikTok Shop, tidak ikut dihitung. Ini bukan omzet; omzet semua toko ada di ERP.">
+            <Card title="Belanja customer yang dikenali" note="Pesanan yang pembelinya tidak dikenali tidak ikut dihitung. Ini bukan omzet; omzet semua toko ada di ERP.">
               <div className="px-4 pb-4 sm:px-5">
                 <p className="num text-[28px] leading-tight font-bold sm:text-[32px]">{rp(total)}</p>
                 {change !== null ? (

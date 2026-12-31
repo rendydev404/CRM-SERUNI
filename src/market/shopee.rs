@@ -45,7 +45,7 @@ impl Shopee<'_> {
         q.extend(after.map(|a| ("next_timestamp_nano", a.to_string())));
         let j = self.call(Method::GET, "/api/v2/sellerchat/get_conversation_list", &q, None).await?;
         let rows = j["conversations"].as_array().into_iter().flatten().filter_map(|c| {
-            Some(Conversation { id: id(&c["conversation_id"]), buyer_id: id(&c["to_id"]), name: c["to_name"].as_str().unwrap_or_default().into(), last_id: id(&c["latest_message_id"]), last_at: DateTime::from_timestamp_nanos(id(&c["last_message_timestamp"]).parse().ok()?) })
+            Some(Conversation { id: id(&c["conversation_id"]), buyer_id: id(&c["to_id"]), user_id: String::new(), name: c["to_name"].as_str().unwrap_or_default().into(), last_id: id(&c["latest_message_id"]), last_at: DateTime::from_timestamp_nanos(id(&c["last_message_timestamp"]).parse().ok()?) })
         }).filter(|c| !c.id.is_empty() && !c.buyer_id.is_empty()).collect();
         let next = (j["page_result"]["more"] == true).then(|| id(&j["page_result"]["next_cursor"]["next_message_time_nano"])).filter(|n| !n.is_empty() && n != "0");
         Ok((rows, next))

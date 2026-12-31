@@ -1,11 +1,13 @@
-import { Bot, Check, CheckCheck, CircleAlert, SendHorizontal, UserRound } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { Link, type LinkProps } from '@tanstack/react-router'
+import { ArrowUp, Bot, Check, CheckCheck, CircleAlert, UserRound } from 'lucide-react'
+import { Fragment, type ReactNode, useState } from 'react'
+import type { ChatCustomer } from '@/api/types/ChatCustomer'
 import type { ChatMessage } from '@/api/types/ChatMessage'
-import { isoDate, jam, tglPendek, today } from '@/lib/format'
-import { Button, cx, Textarea } from '@/ui'
+import { angka, isoDate, jam, rp, tgl, tglPendek, today } from '@/lib/format'
+import { Button, cx, Face } from '@/ui'
 
 export const WHO: Record<string, string> = { ai: 'AI', admin: 'Admin', crm: 'Pesan otomatis', system: 'Balasan bawaan toko' }
-export const LABEL: Record<string, string> = { ai: 'AI ChatGerCep', admin: 'Admin', crm: 'Pesan otomatis dari CRM', system: 'Balasan otomatis bawaan aplikasi' }
+export const LABEL: Record<string, string> = { ai: 'AI ChatGerCep', admin: 'Admin', crm: 'Pesan otomatis dari CRM', system: 'Balasan bawaan aplikasi' }
 
 /** Tanda seperti di WhatsApp: satu centang terkirim, dua centang sampai, dua centang biru dibaca. */
 const TICK: Record<string, [typeof Check, string, string]> = {
@@ -26,28 +28,120 @@ export function Tick({ status, bare }: { status: string | null; bare?: boolean }
   )
 }
 
+/** Ringkasan pembeli di bawah namanya. */
+export const spent = (c: ChatCustomer) => (c.orders_count === 0 ? 'Pernah memesan, belum ada yang jadi' : [`${angka(c.orders_count)} pesanan, ${rp(c.total_spent)}`, c.last_summary && `terakhir ${c.last_summary}`].filter(Boolean).join(', '))
+
 export const when = (at: string) => (isoDate(at) === today() ? jam(at) : tglPendek(isoDate(at)))
 
-/** `ai`: sebutan untuk AI yang menjawab di sini. */
-export function Bubble({ m, sending, ai, body }: { m: ChatMessage; sending?: boolean; ai?: string; /** Isi pesan khusus, menggantikan tulisannya. */ body?: ReactNode }) {
+/** Satu percakapan di daftar. `chip`: keadaan yang perlu disebut. `waiting`: belum dijawab siapa pun. */
+export function ChatRowLink({ search, on, name, at, who, admin, text, waiting, chip, tick }: { search: LinkProps['search']; on: boolean; name: string; at: string; who?: string; admin: boolean; text: string; waiting: boolean; chip?: ReactNode; tick?: ReactNode }) {
+  return (
+    <li>
+      <Link to="/chat" search={search as never} className="row-chat" aria-current={on ? 'true' : undefined}>
+        <Face name={name} className="size-11 text-[16px]" />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-3">
+            <span className={cx('truncate text-[14px]', waiting ? 'font-bold' : 'font-semibold')}>{name}</span>
+            <time className={cx('num shrink-0 text-[12px]', waiting ? 'font-semibold text-brand-ink' : 'text-muted')}>{when(at)}</time>
+          </span>
+          <span className="mt-0.5 flex min-h-5.5 items-center gap-1.5">
+            {tick}
+            <span className={cx('min-w-0 flex-1 truncate text-[13px]', waiting ? 'text-ink' : 'text-muted')}>
+              {who && <span className={cx(admin && 'font-semibold text-brand-ink')}>{who}: </span>}
+              {text}
+            </span>
+            {chip}
+            {waiting && (
+              <span className="grid size-5 shrink-0 place-items-center" title="Perlu dibalas">
+                <i className="size-2.5 rounded-full bg-brand" />
+                <span className="sr-only">Perlu dibalas</span>
+              </span>
+            )}
+          </span>
+        </span>
+      </Link>
+    </li>
+  )
+}
+export const ChatRows = ({ more, busy, onMore, children }: { more: boolean; busy: boolean; onMore: () => void; children: ReactNode }) => (
+  <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5 px-2 pb-3">
+    {children}
+    {more && (
+      <li className="p-3 text-center">
+        <Button small busy={busy} onClick={onMore}>
+          Tampilkan lebih banyak
+        </Button>
+      </li>
+    )}
+  </ul>
+)
+export const ChatRowsLoading = () => (
+  <div role="status" aria-label="Memuat" className="grid gap-1 px-2">
+    {Array.from({ length: 9 }, (_, i) => (
+      <div key={i} className="flex items-center gap-3 px-3 py-2.5">
+        <span className="skel size-11 shrink-0 rounded-[34%]!" />
+        <span className="grid flex-1 gap-2">
+          <span className="skel h-3" style={{ width: `${62 - ((i * 17) % 30)}%` }} />
+          <span className="skel h-3" style={{ width: `${94 - ((i * 13) % 26)}%` }} />
+        </span>
+      </div>
+    ))}
+  </div>
+)
+
+/** Pesan beruntun dari pengirim yang sama dalam 10 menit menjadi satu kelompok: namanya sekali di atas, jamnya sekali di bawah. */
+const joined = (a: ChatMessage | undefined, b: ChatMessage | undefined) => !!a && !!b && a.by === b.by && a.template === b.template && isoDate(a.at) === isoDate(b.at) && Math.abs(Date.parse(b.at) - Date.parse(a.at)) < 600_000
+
+export type Line = { m: ChatMessage; body?: ReactNode; /** Pemberitahuan di tengah, bukan pesan siapa pun. */ note?: ReactNode; sending?: boolean }
+export function Talk({ lines, more, busy, onMore, ai }: { lines: Line[]; more: boolean; busy: boolean; onMore: () => void; ai?: string }) {
+  return (
+    // column-reverse: selalu mulai dari pesan terbaru, dan posisi baca tidak melompat saat pesan lama dimuat.
+    <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto px-4 pt-4 pb-2 sm:px-6" tabIndex={0} role="log" aria-label="Isi percakapan">
+      <div className="mx-auto grid w-full max-w-[54rem]">
+        {more && (
+          <Button small className="mb-3 justify-self-center" busy={busy} onClick={onMore}>
+            Pesan sebelumnya
+          </Button>
+        )}
+        {lines.map((l, i) => {
+          const [prev, next] = [lines[i - 1], lines[i + 1]]
+          const day = isoDate(l.m.at)
+          return (
+            <Fragment key={`${l.m.by}${l.m.id}`}>
+              {(!prev || isoDate(prev.m.at) !== day) && (
+                <p className="my-4 flex items-center gap-3 text-[12px] font-semibold text-muted before:h-px before:flex-1 before:bg-(--line) after:h-px after:flex-1 after:bg-(--line)">{day === today() ? 'Hari ini' : tgl(day)}</p>
+              )}
+              {l.note ?? <Bubble {...l} ai={ai} first={!!prev?.note || !joined(prev?.m, l.m)} last={!!next?.note || !joined(l.m, next?.m)} />}
+            </Fragment>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** `ai`: sebutan untuk AI yang menjawab di sini. `first` dan `last`: letaknya di kelompok pesan beruntun. */
+function Bubble({ m, sending, ai, body, first, last }: Line & { ai?: string; first: boolean; last: boolean }) {
   const mine = m.by !== 'customer'
   const admin = m.by === 'admin'
+  const Icon = admin ? UserRound : m.by === 'ai' && !m.template ? Bot : null
   return (
-    <div className={cx('max-w-[85%] sm:max-w-[72%]', mine ? 'justify-self-end' : 'justify-self-start')}>
-      {admin ? (
-        <p className="by-admin mb-1 ml-auto flex w-fit items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] font-bold">
-          <UserRound size={13} strokeWidth={2.6} aria-hidden /> {LABEL.admin}
+    <div className={cx('max-w-[86%] sm:max-w-[74%]', mine ? 'justify-self-end' : 'justify-self-start', first ? 'mt-3' : 'mt-0.5')} title={last ? undefined : jam(m.at)}>
+      {mine && first && (
+        <p className={cx('mb-1 flex items-center justify-end gap-1 text-[12px] font-semibold', admin ? 'text-brand-ink' : 'text-muted')}>
+          {Icon && <Icon size={13} strokeWidth={2.4} aria-hidden />}
+          {m.by === 'ai' && m.template ? 'Pesan otomatis' : m.by === 'ai' && ai ? ai : LABEL[m.by]}
         </p>
-      ) : (
-        mine && <p className="mb-0.5 text-right text-[12px] font-semibold text-muted">{m.by === 'ai' && m.template ? 'Pesan otomatis' : m.by === 'ai' && ai ? ai : LABEL[m.by]}</p>
       )}
-      <div className={cx('rounded-xl px-3.5 py-2', mine ? 'rounded-br-sm' : 'rounded-bl-sm', admin ? 'by-admin' : mine ? 'bg-soft' : 'bg-card', sending && 'opacity-60')}>
+      <div data-last={last || undefined} className={cx('bubble', mine ? 'bubble-mine' : 'bubble-buyer', admin ? 'by-admin' : mine && (m.by === 'system' ? 'bubble-system' : 'bubble-ai'), sending && 'opacity-60')}>
         {body ?? <p className="whitespace-pre-line [overflow-wrap:anywhere]">{linked(m.text)}</p>}
-        <p className="num mt-0.5 flex items-center justify-end gap-2 text-[11.5px] text-muted">
+      </div>
+      {(last || m.status === 'failed') && (
+        <p className={cx('num mt-1 flex items-center gap-2 px-1 text-[11.5px] text-muted', mine && 'justify-end')}>
           {sending ? 'Mengirim…' : jam(m.at)}
           <Tick status={m.status} />
         </p>
-      </div>
+      )}
       {m.error && <p className="mt-0.5 text-right text-[12.5px] font-medium text-bad">Tidak terkirim. {m.error}</p>}
     </div>
   )
@@ -80,50 +174,54 @@ export function WriteBox({ id, max, busy, suggest, send, children }: Write) {
   }
   return (
     <form
-      className="border-t p-3 sm:px-5"
+      className="px-3 pt-1 pb-3 sm:px-6 sm:pb-4"
       onSubmit={(e) => {
         e.preventDefault()
         submit()
       }}
     >
-      {suggest && !text && (
-        <div className="mb-3 rounded-xl border border-dashed p-3">
-          <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-brand-ink">
-            <Bot size={15} /> Usulan AI
-          </p>
-          <p className="mt-1 max-h-32 overflow-y-auto whitespace-pre-line text-[13.5px]">{suggest}</p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            <Button small tone="main" busy={busy} onClick={() => send(suggest, () => undefined)}>
-              <SendHorizontal size={15} /> Kirim usulan
-            </Button>
-            <Button small onClick={() => write(suggest)}>
-              Ubah dulu
-            </Button>
+      <div className="mx-auto max-w-[54rem]">
+        <div className="write">
+          {suggest && !text && (
+            <div className="border-b px-4.5 py-3">
+              <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-brand-ink">
+                <Bot size={15} /> Usulan AI
+              </p>
+              <p className="mt-1 max-h-32 overflow-y-auto whitespace-pre-line">{suggest}</p>
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <Button small tone="main" busy={busy} onClick={() => send(suggest, () => undefined)}>
+                  Kirim usulan
+                </Button>
+                <Button small onClick={() => write(suggest)}>
+                  Ubah dulu
+                </Button>
+              </div>
+            </div>
+          )}
+          <div className="flex items-end">
+            <textarea
+              aria-label="Tulis balasan"
+              placeholder="Tulis balasan"
+              rows={1}
+              maxLength={max}
+              className="field-sizing-content max-h-40 min-h-12 min-w-0 flex-1 resize-none"
+              value={text}
+              onChange={(e) => write(e.target.value)}
+              onKeyDown={(e) => {
+                // Di HP, Enter tetap membuat baris baru.
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) {
+                  e.preventDefault()
+                  submit()
+                }
+              }}
+            />
+            <button type="submit" className="send" aria-label="Kirim" title="Kirim" disabled={!text.trim() || busy} aria-busy={busy || undefined}>
+              <ArrowUp size={19} strokeWidth={2.5} />
+            </button>
           </div>
         </div>
-      )}
-      <div className="flex items-end gap-2">
-        <Textarea
-          aria-label="Tulis balasan"
-          placeholder="Tulis balasan"
-          rows={1}
-          maxLength={max}
-          className="field-sizing-content max-h-36 min-h-11 resize-none py-2.5"
-          value={text}
-          onChange={(e) => write(e.target.value)}
-          onKeyDown={(e) => {
-            // Di HP, Enter tetap membuat baris baru.
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) {
-              e.preventDefault()
-              submit()
-            }
-          }}
-        />
-        <Button type="submit" tone="main" className="h-11" disabled={!text.trim()} busy={busy}>
-          <SendHorizontal size={17} /> Kirim
-        </Button>
+        <p className="mt-2 px-1 text-[12px] leading-snug text-muted">{children}</p>
       </div>
-      <p className="mt-1.5 text-[12.5px] text-muted">{children}</p>
     </form>
   )
 }

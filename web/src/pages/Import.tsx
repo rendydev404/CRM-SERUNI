@@ -98,7 +98,7 @@ function Erp() {
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-[13px] text-muted">Pembeli Shopee dikenali dari username. TikTok Shop menyensor nama dan nomor HP sekaligus, jadi pesanannya tidak bisa dihubungkan ke satu orang.</p>
+          <p className="mt-3 text-[13px] text-muted">Pembeli Shopee dikenali dari username, pembeli TikTok Shop dari nomor akunnya. Nomor HP keduanya disensor, jadi mereka tidak bisa dikirimi WhatsApp.</p>
         </div>
       )}
     </section>

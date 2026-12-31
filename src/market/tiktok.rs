@@ -46,7 +46,7 @@ impl Tiktok<'_> {
         let rows = j["conversations"].as_array().into_iter().flatten().filter_map(|c| {
             let buyer = c["participants"].as_array()?.iter().find(|p| p["role"] == "BUYER")?;
             let last = &c["latest_message"];
-            Some(Conversation { id: id(&c["id"]), buyer_id: id(&buyer["im_user_id"]), name: buyer["nickname"].as_str().unwrap_or_default().into(), last_id: id(&last["id"]), last_at: DateTime::from_timestamp(last["create_time"].as_i64()?, 0)? })
+            Some(Conversation { id: id(&c["id"]), buyer_id: id(&buyer["im_user_id"]), user_id: id(&buyer["user_id"]), name: buyer["nickname"].as_str().unwrap_or_default().into(), last_id: id(&last["id"]), last_at: DateTime::from_timestamp(last["create_time"].as_i64()?, 0)? })
         }).filter(|c| !c.id.is_empty()).collect();
         Ok((rows, j["next_page_token"].as_str().filter(|t| !t.is_empty()).map(String::from)))
     }
@@ -66,6 +66,12 @@ impl Tiktok<'_> {
         }
         out.sort_by_key(|m| m.at);
         Ok(out)
+    }
+
+    /// (nomor pesanan, `user_id` pembelinya), paling banyak 50 nomor dipisah koma. Yang bukan milik toko ini tidak ikut di jawabannya.
+    pub async fn buyers(&self, orders: &str) -> Result<Vec<(String, String)>, Problem> {
+        let j = self.call(Method::GET, "/order/202309/orders", &[("ids", orders.to_string())], None).await?;
+        Ok(j["orders"].as_array().into_iter().flatten().map(|o| (id(&o["id"]), id(&o["user_id"]))).filter(|o| !o.1.is_empty()).collect())
     }
 
     /// Foto utama satu produk, versi kecil. None: produknya tidak punya foto atau bukan milik toko ini.

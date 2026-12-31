@@ -30,7 +30,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
-      <Toaster position="top-center" richColors toastOptions={{ style: { fontFamily: 'inherit' } }} />
+      <Toaster position="bottom-center" offset={24} mobileOffset={{ bottom: 88 }} toastOptions={{ className: 'toast' }} />
     </QueryClientProvider>
   </StrictMode>,
 )

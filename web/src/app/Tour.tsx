@@ -18,7 +18,7 @@ type Step = Text & { path: string; at: string[]; open?: string; admin?: boolean;
 const STEPS: Step[] = [
   { path: '/', at: ['menu', 'dock'], title: 'Semua fitur ada di menu', text: 'Pindah halaman dari sini. Angka merah menandai yang perlu Anda lihat, misalnya chat yang belum dibalas.', other: { dock: { title: 'Semua fitur ada di menu bawah', text: 'Pindah halaman dari sini, dan sisanya ada di Lainnya. Angka merah menandai yang perlu Anda lihat, misalnya chat yang belum dibalas.' } } },
   { path: '/', at: ['home', 'home-start'], title: 'Ringkasan di Beranda', text: 'Jumlah customer serta pesan yang menunggu, terkirim, dan gagal. Klik angkanya untuk melihat rinciannya.', other: { 'home-start': { title: 'Mulai dari tiga langkah ini', text: 'Setelah data pertama masuk, halaman ini berganti menjadi ringkasan belanja customer dan pesan WhatsApp.' } } },
-  { path: '/', at: ['find'], title: 'Cari dari halaman mana pun', text: 'Ketik nama, username Shopee, nomor HP, nomor pesanan, atau resi. Hasilnya langsung muncul, tanpa menekan Enter.' },
+  { path: '/', at: ['find'], title: 'Cari dari halaman mana pun', text: 'Ketik nama, username, nomor HP, nomor pesanan, atau resi. Hasilnya langsung muncul, tanpa menekan Enter.' },
   { path: '/impor', at: ['erp', 'import'], title: 'Data customer masuk sendiri', text: 'Pesanan dari ERP disalin tiap menit, jadi customer baru langsung tercatat tanpa diunggah.', other: { import: { title: 'Masukkan data customer', text: 'Unggah nama, nomor WhatsApp, pesanan, dan waktu pesannya dari Excel atau CSV. Berkas contohnya bisa diunduh di atas, dan Anda memeriksa hasilnya sebelum disimpan.' } } },
   { path: '/impor', at: ['import'], title: 'Tambah data dari berkas', text: 'Unggah nama, nomor WhatsApp, pesanan, dan waktu pesannya dari Excel atau CSV. Berkas contohnya bisa diunduh di atas, dan Anda memeriksa hasilnya sebelum disimpan.' },
   { path: '/impor', at: ['import-history'], title: 'Salah unggah bisa dibatalkan', text: 'Setiap impor tercatat di sini. Admin bisa membatalkannya, dan data dari berkas lain tetap aman.' },
@@ -84,7 +84,7 @@ type Box = { x: number; y: number; w: number; h: number }
 const PAD = 6
 const GAP = 14
 const EDGE = 12
-const HEADER = 68
+const HEADER = 64
 const find = (name: string) => [...document.querySelectorAll<HTMLElement>(`[data-tour="${name}"]`)].find((e) => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().width > 0)
 const same = (a: Box | null, b: Box | null) => a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h)
 

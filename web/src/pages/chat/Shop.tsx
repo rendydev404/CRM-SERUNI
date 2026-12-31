@@ -1,18 +1,19 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, Bot, BotOff, Hand, TriangleAlert } from 'lucide-react'
-import { Fragment, useState } from 'react'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/api/client'
 import type { ShopChatPage } from '@/api/types/ShopChatPage'
 import type { ShopThread } from '@/api/types/ShopThread'
-import { angka, isoDate, jam, rp, tgl, tglPendek, today } from '@/lib/format'
+import { angka, isoDate, jam, tglPendek, today } from '@/lib/format'
 import { chatRoute } from '@/router'
-import { Button, Chip, cx, Empty, ErrorBox, Skeleton } from '@/ui'
+import { Button, Chip, cx, Empty, ErrorBox, Face, Skeleton } from '@/ui'
 import { CHANNEL } from '@/ui/brands'
 import { Search } from '@/ui/Search'
 import { cardBody, Note, noteText } from './Card'
-import { Bubble, when, WHO, WriteBox } from './parts'
+import { Buyer } from './Buyer'
+import { ChatRowLink, ChatRows, ChatRowsLoading, type Line, spent, Talk, WHO, WriteBox } from './parts'
 
 const NO_PERMISSION = 'Izin chat belum diberikan'
 
@@ -64,7 +65,7 @@ export function ShopList({ channel, every }: { channel: 'shopee' | 'tiktok'; eve
         {q.isError && !d ? (
           <ErrorBox error={q.error} retry={() => q.refetch()} />
         ) : !d ? (
-          <Skeleton />
+          <ChatRowsLoading />
         ) : d.rows.length === 0 ? (
           d.connected === false ? (
             <Empty title={`Belum tersambung ke ${name}`}>Kunci toko {name} belum dipasang di server, jadi chat belum bisa diambil.</Empty>
@@ -76,32 +77,22 @@ export function ShopList({ channel, every }: { channel: 'shopee' | 'tiktok'; eve
             <Empty title="Belum ada chat">Pesan dari pembeli {name} muncul di sini.</Empty>
           )
         ) : (
-          <ul>
+          <ChatRows more={d.more} busy={q.isPlaceholderData} onMore={() => setLimit(limit + 60)}>
             {d.rows.map((r) => (
-              <li key={r.id} className="border-t">
-                <Link to="/chat" search={{ ...s, id: r.id }} className={cx('block px-4 py-3', r.id === s.id ? 'bg-soft' : 'hover:bg-(--softer)')} aria-current={r.id === s.id ? 'true' : undefined}>
-                  <span className="flex items-baseline justify-between gap-3">
-                    <span className="truncate font-semibold">{r.name}</span>
-                    <time className="num shrink-0 text-[12.5px] text-muted">{when(r.last_at)}</time>
-                  </span>
-                  <span className="mt-0.5 flex items-center gap-1.5">
-                    <span className="min-w-0 flex-1 truncate text-[13px] text-muted">
-                      {WHO[r.last_by] && <span className={cx(r.last_by === 'admin' && 'font-semibold text-brand-ink')}>{WHO[r.last_by]}: </span>}
-                      {r.snippet}
-                    </span>
-                    {r.handoff ? <Chip tone="bad">Butuh tim</Chip> : r.waiting ? <Chip tone="warn">Perlu dibalas</Chip> : r.paused_until && d.mode !== 'off' && <Chip>AI dijeda</Chip>}
-                  </span>
-                </Link>
-              </li>
+              <ChatRowLink
+                key={r.id}
+                search={{ ...s, id: r.id }}
+                on={r.id === s.id}
+                name={r.name}
+                at={r.last_at}
+                who={WHO[r.last_by]}
+                admin={r.last_by === 'admin'}
+                text={r.snippet}
+                waiting={r.waiting && !r.handoff}
+                chip={r.handoff ? <Chip tone="bad">Butuh tim</Chip> : !r.waiting && r.paused_until && d.mode !== 'off' ? <BotOff size={15} className="shrink-0 text-muted" role="img" aria-label="AI dijeda" /> : null}
+              />
             ))}
-            {d.more && (
-              <li className="border-t p-3 text-center">
-                <Button small busy={q.isPlaceholderData} onClick={() => setLimit(limit + 60)}>
-                  Tampilkan lebih banyak
-                </Button>
-              </li>
-            )}
-          </ul>
+          </ChatRows>
         )}
       </div>
     </>
@@ -133,60 +124,49 @@ export function ShopThreadView({ id, every }: { id: number; every: number }) {
     )
   const c = d.customer
   const name = CHANNEL[d.channel as 'shopee' | 'tiktok']
-  const bubble = (m: (typeof d.messages)[number]) => ({ ...m, error: null, status: null, template: false })
+  const lines: Line[] = d.messages.flatMap((m, i) => {
+    const prev = d.messages[i - 1]
+    const note = noteText(m.text, m.card)
+    // Kartu otomatis yang beruntun cukup disebut sekali.
+    if (note && prev && isoDate(prev.at) === isoDate(m.at) && noteText(prev.text, prev.card) === note) return []
+    return [{ m: { ...m, error: null, status: null, template: false }, body: m.card ? cardBody(m.card, m.seen) : undefined, note: note ? <Note>{note}</Note> : undefined }]
+  })
+  if (reply.isPending) lines.push({ m: { id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, at: new Date(reply.submittedAt).toISOString() }, sending: true })
   return (
-    <section aria-label={`Chat dengan ${d.chat.name}`} className="flex min-h-0 min-w-0 flex-col">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-5">
-        {back}
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[16px]">
-            {c ? (
-              <Link to="/customer/$id" params={{ id: c.id }} className="hover:underline">
-                {d.chat.name}
-              </Link>
-            ) : (
-              d.chat.name
-            )}
-          </h2>
-          <p className="truncate text-[13px] text-muted">{c ? [`${angka(c.orders_count)} pesanan, ${rp(c.total_spent)}`, c.last_summary && `terakhir ${c.last_summary}`].filter(Boolean).join(', ') : `Pembeli ${name}, belum ada pesanan yang tercatat`}</p>
-        </div>
-        {d.mode !== 'off' && <AiState id={id} until={d.chat.paused_until} handoff={!!d.chat.handoff} draft={d.mode === 'draft'} />}
-      </header>
-      {d.chat.handoff && (
-        <p className="flex items-start gap-2 border-b bg-(--warn-soft) px-4 py-2.5 text-[13px] text-warn sm:px-5">
-          <TriangleAlert size={16} className="mt-0.5 shrink-0" />
-          <span className="min-w-0">
-            <b>AI mengoper chat ini ke tim.</b> {d.chat.handoff}
-          </span>
-        </p>
-      )}
-      <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto bg-(--strip) px-4 py-4 sm:px-5" tabIndex={0} role="log" aria-label="Isi percakapan">
-        <div className="grid gap-2">
-          {d.more && (
-            <Button small className="mb-2 justify-self-center" busy={q.isPlaceholderData} onClick={() => setLimit(limit + 100)}>
-              Pesan sebelumnya
-            </Button>
-          )}
-          {d.messages.map((m, i) => {
-            const day = isoDate(m.at)
-            const prev = d.messages[i - 1]
-            const note = noteText(m.text, m.card)
-            // Kartu otomatis yang beruntun cukup disebut sekali.
-            if (note && prev && isoDate(prev.at) === day && noteText(prev.text, prev.card) === note) return null
-            return (
-              <Fragment key={m.id}>
-                {(!prev || isoDate(prev.at) !== day) && <p className="my-2 justify-self-center rounded-full bg-card px-3 py-1 text-[12.5px] font-medium text-muted">{day === today() ? 'Hari ini' : tgl(day)}</p>}
-                {note ? <Note>{note}</Note> : <Bubble m={bubble(m)} ai="AI Seruni" body={m.card ? cardBody(m.card, m.seen) : undefined} />}
-              </Fragment>
-            )
-          })}
-          {reply.isPending && <Bubble m={bubble({ id: 0, by: 'admin', text: reply.variables, at: new Date(reply.submittedAt).toISOString(), card: null, seen: null })} sending />}
-        </div>
-      </div>
-      <WriteBox id={`toko${id}`} max={1000} busy={reply.isPending} suggest={d.draft} send={(text, failed) => reply.mutate(text, { onError: failed })}>
-        Dikirim ke chat {name} atas nama toko Seruni.{d.mode === 'auto' && !d.chat.paused_until && ' AI berhenti 1 jam di chat ini setelah Anda membalas.'}
-      </WriteBox>
-    </section>
+    <>
+      <section aria-label={`Chat dengan ${d.chat.name}`} className="flex min-h-0 min-w-0 flex-col bg-(--strip)">
+        <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-card px-4 py-2.5 sm:px-6">
+          {back}
+          <Face name={d.chat.name} className="size-10 text-[15px]" />
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-[16px]">
+              {c ? (
+                <Link to="/customer/$id" params={{ id: c.id }} className="hover:underline">
+                  {d.chat.name}
+                </Link>
+              ) : (
+                d.chat.name
+              )}
+            </h2>
+            <p className="truncate text-[13px] text-muted">{c ? spent(c) : `Pembeli ${name}, belum ada pesanan yang tercatat`}</p>
+          </div>
+          {d.mode !== 'off' && <AiState id={id} until={d.chat.paused_until} handoff={!!d.chat.handoff} draft={d.mode === 'draft'} />}
+        </header>
+        {d.chat.handoff && (
+          <p className="flex items-start gap-2 border-b bg-(--warn-soft) px-4 py-2.5 text-[13px] text-warn sm:px-5">
+            <TriangleAlert size={16} className="mt-0.5 shrink-0" />
+            <span className="min-w-0">
+              <b>AI mengoper chat ini ke tim.</b> {d.chat.handoff}
+            </span>
+          </p>
+        )}
+        <Talk lines={lines} more={d.more} busy={q.isPlaceholderData} onMore={() => setLimit(limit + 100)} ai="AI Seruni" />
+        <WriteBox id={`toko${id}`} max={1000} busy={reply.isPending} suggest={d.draft} send={(text, failed) => reply.mutate(text, { onError: failed })}>
+          Dikirim ke chat {name} atas nama toko Seruni.{d.mode === 'auto' && !d.chat.paused_until && ' AI berhenti 1 jam di chat ini setelah Anda membalas.'}
+        </WriteBox>
+      </section>
+      <Buyer name={d.chat.name} from={`Pembeli ${name}`} customer={c} />
+    </>
   )
 }
 

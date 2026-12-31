@@ -2,6 +2,7 @@
 //! token lama hangus begitu diperpanjang, dan ERP bisa kehilangan sambungannya.
 pub mod api;
 pub mod brain;
+pub mod buyers;
 pub mod card;
 pub mod guard;
 pub mod shopee;
@@ -44,6 +45,8 @@ pub enum Problem {
 pub struct Conversation {
     pub id: String,
     pub buyer_id: String,
+    /// Akun pembeli yang sama dengan di pesanannya. Hanya TikTok; Shopee mengenali dari username.
+    pub user_id: String,
     pub name: String,
     pub last_id: String,
     pub last_at: DateTime<Utc>,

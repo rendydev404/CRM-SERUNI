@@ -1,5 +1,6 @@
-import { AlertCircle, ChevronLeft, ChevronRight, MessageCircle, ShoppingBag, X } from 'lucide-react'
-import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { Link } from '@tanstack/react-router'
+import { AlertCircle, ChevronLeft, ChevronRight, MessageCircle, MessagesSquare, ShoppingBag, X } from 'lucide-react'
+import { type ComponentProps, type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { optionsOf, Select } from './Select'
 import { shopeeLink, type Tone, tgl, today, WA, waLink } from '@/lib/format'
 
@@ -27,6 +28,18 @@ export function Card({ title, note, action, className, children }: { title?: Rea
       )}
       {children}
     </section>
+  )
+}
+
+const HUES = [348, 12, 40, 72, 120, 325]
+/** Huruf awal seseorang. Warnanya tetap untuk nama yang sama, jadi orangnya mudah dikenali di daftar. */
+export function Face({ name, className }: { name: string; className: string }) {
+  const letter = name.match(/[\p{L}\p{N}]/u)?.[0] ?? '?'
+  const hue = HUES[[...name].reduce((n, c) => (n * 31 + c.codePointAt(0)!) >>> 0, 7) % HUES.length]
+  return (
+    <span aria-hidden className={cx('face', className)} style={{ '--h': hue } as CSSProperties}>
+      {letter.toUpperCase()}
+    </span>
   )
 }
 
@@ -164,9 +177,13 @@ export function WaButton({ phone, name, text, label = 'Chat' }: { phone: string;
   ) : null
 }
 
-/** Cara menghubungi customer: WhatsApp, atau profil Shopee bila nomornya disensor toko. */
-export const ContactButton = ({ c, text, label, full }: { c: { phone: string; username: string | null; name: string }; text?: string; label?: string; full?: boolean }) =>
-  c.phone || !c.username ? (
+/** Cara menghubungi customer: WhatsApp, chat TikTok-nya, atau profil Shopee bila nomornya disensor toko. */
+export const ContactButton = ({ c, text, label, full }: { c: { phone: string; username: string | null; shop_chat_id: number | null; name: string }; text?: string; label?: string; full?: boolean }) =>
+  !c.phone && c.shop_chat_id ? (
+    <Link to="/chat" search={{ ch: 'tiktok', id: c.shop_chat_id }} className="btn btn-sm" aria-label={`Buka chat TikTok ${c.name}`}>
+      <MessagesSquare size={15} /> {full ? 'Buka chat TikTok' : 'TikTok'}
+    </Link>
+  ) : c.phone || !c.username ? (
     <WaButton phone={c.phone} name={c.name} text={text} label={full ? 'Chat di WhatsApp' : label} />
   ) : (
     <a href={shopeeLink(c.username)} target="_blank" rel="noopener noreferrer" className="btn btn-sm" aria-label={`Buka ${c.name} di Shopee`}>

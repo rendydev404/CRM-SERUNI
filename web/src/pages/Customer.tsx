@@ -80,7 +80,7 @@ export default function Customer() {
         <div className="grid gap-5">
           <Card title="Pesan otomatis terakhir" action={<WaChip status={p.wa_status} />}>
             <div className="border-t px-4 py-4 text-[14px] sm:px-5">
-              {p.wa_body ? <p className="rounded-lg rounded-tl-none bg-soft px-3.5 py-2.5 whitespace-pre-line">{p.wa_body}</p> : <p className="text-muted">{p.wa_status ? 'Isi pesan dibuat saat dikirim.' : p.phone ? 'Belum ada. Sistem mengirimnya sendiri saat keadaan pesanannya cocok.' : 'Shopee menyensor nomor HP customer ini, jadi WhatsApp tidak bisa dikirim. Hubungi lewat Shopee.'}</p>}
+              {p.wa_body ? <p className="rounded-lg rounded-tl-none bg-soft px-3.5 py-2.5 whitespace-pre-line">{p.wa_body}</p> : <p className="text-muted">{p.wa_status ? 'Isi pesan dibuat saat dikirim.' : p.phone ? 'Belum ada. Sistem mengirimnya sendiri saat keadaan pesanannya cocok.' : p.username ? 'Shopee menyensor nomor HP customer ini, jadi WhatsApp tidak bisa dikirim. Hubungi lewat Shopee.' : `TikTok menyensor nomor HP customer ini, jadi WhatsApp tidak bisa dikirim. ${p.shop_chat_id ? 'Hubungi lewat chat TikTok.' : 'Ia belum pernah chat ke toko.'}`}</p>}
               {p.wa_error && <p className="mt-2 text-[13.5px] text-bad">{p.wa_error}</p>}
               {p.wa_body && p.wa_at && <p className="mt-2 text-[13px] text-muted">{tglJam(p.wa_at)}. Balasannya ditangani ChatGerCep.</p>}
             </div>

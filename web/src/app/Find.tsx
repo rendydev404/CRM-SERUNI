@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { api } from '@/api/client'
 import type { Found } from '@/api/types/Found'
 import { angka, CHANNEL, contact, hariLalu, rp, tgl } from '@/lib/format'
-import { Chip, cx } from '@/ui'
+import { Chip, cx, Face } from '@/ui'
 
 type Item = { key: string; go: () => void; view: ReactNode }
 
@@ -58,7 +58,7 @@ export function Find() {
     go: () => navigate({ to: '/customer/$id', params: { id: c.id } }),
     view: (
       <>
-        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-soft text-[14px] font-bold text-brand-ink">{c.name.slice(0, 1).toUpperCase()}</span>
+        <Face name={c.name} className="size-9 text-[14px]" />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             <span className="truncate font-semibold">
@@ -67,8 +67,12 @@ export function Find() {
             {c.opted_out && <Chip tone="bad">Jangan dihubungi</Chip>}
           </span>
           <span className="block truncate text-[13px] text-muted">
-            {c.phone ? <Mark text={c.phone} find={digits} /> : <Mark text={contact(c)} find={term} />}
-            {[c.city, CHANNEL[c.channel] ?? c.channel].filter(Boolean).map((v) => `, ${v}`)}
+            {contact(c) && (
+              <>
+                <Mark text={contact(c)} find={c.phone ? digits : term} />,{' '}
+              </>
+            )}
+            {[c.city, CHANNEL[c.channel] ?? c.channel].filter(Boolean).join(', ')}
           </span>
           {c.last_summary && <span className="block truncate text-[13px] text-muted">Terakhir beli {c.last_summary}</span>}
         </span>
@@ -138,7 +142,7 @@ export function Find() {
     <form
       ref={box}
       role="search"
-      className="relative flex h-11 min-w-0 flex-1 rounded-lg border border-(--field) bg-card focus-within:border-brand"
+      className="relative flex h-10.5 min-w-0 flex-1 rounded-xl bg-card shadow-(--shadow) transition-shadow focus-within:shadow-[0_0_0_2px_var(--brand)]"
       onSubmit={(e) => {
         e.preventDefault()
         const chosen = show ? items[at] : undefined
@@ -195,12 +199,12 @@ export function Find() {
         </button>
       )}
       {!text && <kbd className="my-auto mr-2.5 shrink-0 rounded border px-1.5 py-0.5 font-sans text-[11.5px] text-muted max-lg:hidden">Ctrl K</kbd>}
-      <button type="submit" className="-my-px -mr-px rounded-r-lg bg-brand px-5 font-semibold text-(--on-brand) hover:bg-(--brand-hover) max-sm:hidden sm:px-7">
+      <button type="submit" className="sr-only" tabIndex={-1}>
         Cari
       </button>
 
       {show && (
-        <div className="absolute inset-x-0 top-[calc(100%+8px)] z-40 max-h-[min(34rem,calc(100dvh-90px))] overflow-y-auto rounded-xl border bg-card shadow-xl max-sm:fixed max-sm:inset-x-3 max-sm:top-[68px]">
+        <div className="absolute inset-x-0 top-[calc(100%+8px)] z-40 max-h-[min(34rem,calc(100dvh-90px))] overflow-y-auto rounded-2xl border bg-card shadow-xl max-sm:fixed max-sm:inset-x-3 max-sm:top-(--head)">
           <div id={`${id}-hasil`} role="listbox" aria-label="Hasil pencarian" aria-busy={found.isFetching}>
             {found.isError ? (
               <p className="p-5 text-[13.5px] text-bad">{found.error.message}</p>

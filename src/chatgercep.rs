@@ -144,6 +144,15 @@ pub async fn set_ai(http: &reqwest::Client, cg: &ChatGercep, conversation: i64, 
     call(http, cg, Method::PATCH, &format!("/nomor/{}/percakapan/{conversation}", cg.number), Some(body)).await
 }
 
+/// Sakelar utama nomor ini: AI membalas chat yang masuk. Saat mati, pesan tetap dicatat dan admin tetap bisa membalas.
+pub async fn bot(http: &reqwest::Client, cg: &ChatGercep) -> Result<bool, Rejected> {
+    let j: Value = call(http, cg, Method::GET, &format!("/nomor/{}", cg.number), None).await?;
+    j["bot_aktif"].as_bool().ok_or_else(|| Rejected::new("shape", Some("jawabannya tidak dikenali.")))
+}
+pub async fn set_bot(http: &reqwest::Client, cg: &ChatGercep, on: bool) -> Result<(), Rejected> {
+    call::<Value>(http, cg, Method::PATCH, &format!("/nomor/{}", cg.number), Some(json!({"bot_aktif": on}))).await.map(|_| ())
+}
+
 pub async fn contacts(http: &reqwest::Client, cg: &ChatGercep, find: &str, rule: &str, from: i64, count: i64) -> Result<Contacts, Rejected> {
     let find = reqwest::Url::parse_with_params("http://x", [("cari", find)]).ok().and_then(|u| u.query().map(String::from)).unwrap_or_default();
     call(http, cg, Method::GET, &format!("/nomor/{}/kontak?{find}&aturan={rule}&mulai={from}&batas={count}", cg.number), None).await

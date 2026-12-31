@@ -159,7 +159,7 @@ function State({ d }: { d: WaPage }) {
           <li>Yang membalas STOP tidak dikirimi lagi.</li>
         </ul>
         <p className="border-t pt-3 text-[13.5px] text-muted">
-          Berlaku untuk customer yang nomor HP-nya diketahui, misalnya dari WhatsApp Retail dan Seller. Pembeli Shopee tidak bisa dikirimi karena nomornya disensor.
+          Berlaku untuk customer yang nomor HP-nya diketahui, misalnya dari WhatsApp Retail dan Seller. Pembeli Shopee dan TikTok Shop tidak bisa dikirimi karena nomornya disensor. Pesan ini tetap jalan walau balasan AI di menu Chat dimatikan.
         </p>
       </div>
       {limits && <Limits s={s} onClose={() => setLimits(false)} />}

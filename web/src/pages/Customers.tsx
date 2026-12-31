@@ -6,10 +6,10 @@ import type { CustomerRow } from '@/api/types/CustomerRow'
 import { PageTitle } from '@/app/Shell'
 import { angka, CHANNEL, channelColor, contact, hariLalu, rp } from '@/lib/format'
 import { customersRoute } from '@/router'
-import { Card, Chip, cx, Empty, ErrorBox, optionsOf, Pager, Select, Skeleton, ContactButton, WaChip } from '@/ui'
+import { Card, Chip, cx, Empty, ErrorBox, Face, optionsOf, Pager, Select, Skeleton, ContactButton, WaChip } from '@/ui'
 
 const TABS = [
-  [undefined, 'Semua', 'all', 'Satu baris per orang, dikenali dari nomor HP atau username Shopee.'],
+  [undefined, 'Semua', 'all', 'Satu baris per orang, dikenali dari nomor HP, atau akun Shopee dan TikTok-nya.'],
   ['aktif', 'Aktif', 'aktif', 'Beli dalam 30 hari terakhir.'],
   ['sapa', 'Perlu disapa', 'sapa', 'Terakhir beli 31 sampai 90 hari lalu. Produknya kira-kira sudah habis.'],
   ['hilang', 'Lama tidak beli', 'hilang', 'Tidak beli lebih dari 90 hari.'],
@@ -87,11 +87,14 @@ export default function Customers() {
                 {d.rows.map((c) => (
                   <tr key={c.id} className="[&>td]:align-middle!">
                     <td>
-                      <Link to="/customer/$id" params={{ id: c.id }} className="font-semibold hover:underline">
-                        {c.name}
-                      </Link>
-                      <span className="block text-[13px] text-muted">
-                        {[c.phone || (c.username !== c.name && contact(c)), c.city].filter(Boolean).join(', ')}
+                      <span className="flex items-center gap-3">
+                        <Face name={c.name} className="size-9 text-[13.5px]" />
+                        <span className="min-w-0">
+                          <Link to="/customer/$id" params={{ id: c.id }} className="font-semibold hover:underline">
+                            {c.name}
+                          </Link>
+                          <span className="block text-[13px] text-muted">{[contact(c) !== `@${c.name}` && contact(c), c.city].filter(Boolean).join(', ')}</span>
+                        </span>
                       </span>
                     </td>
                     <td>{CHANNEL[c.channel] ?? c.channel}</td>
@@ -107,6 +110,7 @@ export default function Customers() {
             <ul className="md:hidden">
               {d.rows.map((c) => (
                 <li key={c.id} className="flex items-center gap-3 border-t px-4 py-3">
+                  <Face name={c.name} className="size-10 text-[15px]" />
                   <Link to="/customer/$id" params={{ id: c.id }} className="min-w-0 flex-1">
                     <span className="block truncate font-semibold">{c.name}</span>
                     <span className="block truncate text-[13px] text-muted">

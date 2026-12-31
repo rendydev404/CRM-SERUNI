@@ -20,7 +20,7 @@ for (let i = 5; i < 42; i++) chat(i, p(i), '', [[60 * 24 * (i - 3), 'pelanggan',
 // Kontak & aturan AI: telepon -> {nama, aturan}
 const kontak = new Map([[p(2), {nama: 'Citra Gudang', aturan: 'diam'}], ['6285700009999', {nama: 'Ekspedisi J&T', aturan: 'diam'}], [p(5), {nama: 'Pelanggan setia', aturan: 'balas'}]]);
 for (let i = 0; i < 70; i++) kontak.set(`6281311${String(100000 + i * 37)}`, {nama: `Kontak HP ${i + 1}`, aturan: 'umum'});
-let sakelar = false;
+let sakelar = false, bot = true;
 const saran = [{telepon: '6285700001111', nama: 'Dewi'}, {telepon: p(7), nama: null}, {telepon: '6285711112222', nama: 'HR Recruitment'}];
 const diam = t => { const k = kontak.get(t); return !!k && (k.aturan === 'diam' || (k.aturan === 'umum' && sakelar)); };
 const bentuk = c => ({kontak: kontak.get(c.telepon) ?? null, kontak_diam: diam(c.telepon), id: c.id, telepon: c.telepon, nama: c.nama, cuplikan: c.cuplikan, pengirim_akhir: c.pengirim_akhir, jumlah: c.jumlah, terakhir_pada: c.terakhir_pada, bot: c.bisu ? 'dibisukan' : c.jeda > kini() ? 'dijeda' : 'aktif', jeda_sampai: c.jeda});
@@ -31,6 +31,7 @@ createServer(async (req, res) => {
   // Untuk uji: customer mengirim pesan. POST /masuk {id, teks}
   if (u.pathname === '/masuk') return tulis(chats.get(String(isi.id)), 'pelanggan', isi.teks), j(200, {});
   if (req.headers.authorization !== 'Bearer contoh') return j(401, {galat: {kode: 'key_tidak_sah', pesan: 'API key tidak sah.'}});
+  if (u.pathname === '/api/v1/nomor/3') return req.method === 'PATCH' && (bot = isi.bot_aktif), j(200, {id: '3', bot_aktif: bot});
   if (u.pathname === '/api/v1/nomor/3/kontak/ambil') return kontak.set('6281399990000', {nama: 'Kontak dari HP', aturan: 'umum'}), j(200, {jumlah: 1});
   if (u.pathname === '/api/v1/nomor/3/kontak') {
     if (req.method === 'PUT') return isi.data.forEach(k => { const l = kontak.get(k.telepon); kontak.set(k.telepon, {nama: k.nama || l?.nama || null, aturan: k.aturan ?? l?.aturan ?? 'umum'}); }), j(200, {disimpan: isi.data.length, dilewati: 0});

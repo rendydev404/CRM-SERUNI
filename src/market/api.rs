@@ -148,7 +148,7 @@ async fn fill(db: &sqlx::PgPool, erp: Option<&sqlx::PgPool>, channel: &str, mess
     };
     let orders = async {
         if numbers.is_empty() { return Ok(vec![]) }
-        if channel == "tiktok" { return Ok(card::tiktok_orders(erp, &numbers).await.into_iter().map(|(n, o)| (n, o.status, o.total, o.summary)).collect()) }
+        if channel == "tiktok" { return Ok(card::tiktok_orders(erp, &numbers).await.into_iter().map(|(n, _, o)| (n, o.status, o.total, o.summary)).collect()) }
         sqlx::query_as::<_, (String, String, i64, String)>("select order_no, coalesce(status, ''), total, left(summary, 200) from orders where channel = $1 and order_no = any($2)").bind(channel).bind(&numbers).fetch_all(db).await
     };
     let (products, orders) = tokio::try_join!(products, orders)?;
@@ -173,7 +173,7 @@ async fn show(_: User, State(st): State<AppState>, Path(id): Path<i64>, Query(q)
     let t = sync::target(&st.db, id).await?;
     let chat = sqlx::query_as::<_, ShopChatRow>(sqlx::AssertSqlSafe(format!("select {} from shop_chats c where c.id = $1", columns()))).bind(id).fetch_one(&st.db);
     let messages = sqlx::query_as::<_, ShopMessage>("select id, by, text, at, card - 'ids' as card, seen from shop_messages where chat_id = $1 order by at desc, id desc limit $2").bind(id).bind(limit + 1).fetch_all(&st.db);
-    let customer = sqlx::query_as::<_, ChatCustomer>("select c.id, c.orders_count, c.total_spent, c.last_order_at, (select summary from orders o where o.customer_id = c.id and not o.cancelled order by o.ordered_at desc, o.id desc limit 1) as last_summary from customers c where c.username = $1 and $2 = 'shopee'").bind(&t.name).bind(&t.channel).fetch_optional(&st.db);
+    let customer = sqlx::query_as::<_, ChatCustomer>("select c.id, c.orders_count, c.total_spent, c.last_order_at, (select summary from orders o where o.customer_id = c.id and not o.cancelled order by o.ordered_at desc, o.id desc limit 1) as last_summary from customers c where case when $2 = 'shopee' then c.username = $1 else c.tiktok_id = (select h.user_id from shop_chats h where h.id = $3) end").bind(&t.name).bind(&t.channel).bind(id).fetch_optional(&st.db);
     let draft = sqlx::query_scalar::<_, String>("select r.text from ai_replies r join shop_chats c on c.id = r.chat_id where r.chat_id = $1 and r.action = 'draft' and c.last_by = 'customer' and r.question_id = (select max(m.id) from shop_messages m where m.chat_id = $1 and m.by = 'customer') order by r.id desc limit 1").bind(id).fetch_optional(&st.db);
     let (chat, mut messages, customer, draft, mode) = tokio::try_join!(chat, messages, customer, draft, sync::mode(&st.db, &t.channel))?;
     let more = messages.len() as i64 > limit;

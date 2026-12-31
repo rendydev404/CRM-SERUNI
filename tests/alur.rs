@@ -598,6 +598,8 @@ async fn beranda_dan_kelompok_pelanggan(pool: PgPool) {
 }
 
 type Chats = Arc<Mutex<Vec<Value>>>;
+// Tiap uji berjalan di utasnya sendiri, begitu juga servernya.
+thread_local!(static BOT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) });
 /// ChatGerCep tiruan: dua percakapan per halaman, supaya kursornya ikut teruji.
 async fn chatgercep() -> (ChatGercep, Chats) {
     type Q = Query<std::collections::HashMap<String, String>>;
@@ -690,9 +692,35 @@ async fn chatgercep() -> (ChatGercep, Chats) {
     let base = format!("http://{}", l.local_addr().unwrap());
     let r = Router::new().route("/api/v1/nomor/3/percakapan", get(list)).route("/api/v1/nomor/3/percakapan/{id}/pesan", get(messages)).route("/api/v1/nomor/3/percakapan/{id}/balas", post(reply))
         .route("/api/v1/nomor/3/percakapan/{id}", axum::routing::patch(ai)).route("/api/v1/pesan/{id}", get(state))
+        .route("/api/v1/nomor/3", get(|| async { Json(json!({"bot_aktif": BOT.with(|b| b.get())})) }).patch(|Json(b): Json<Value>| async move { BOT.with(|x| x.set(b["bot_aktif"].as_bool().unwrap())); Json(b) }))
         .route("/api/v1/nomor/3/kontak", get(baca).put(simpan).patch(sakelar).delete(hapus)).with_state(db.clone());
     tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
     (ChatGercep { base, key: "key-uji".into(), number: "3".into() }, db)
+}
+
+#[sqlx::test]
+async fn sakelar_balasan_ai_whatsapp(pool: PgPool) {
+    // Belum tersambung: pilihannya diingat, lalu diterapkan begitu ChatGerCep tersambung.
+    let u = Uji::new(pool.clone(), Config::for_test()).await;
+    assert_eq!(u.get("/chats").await["ai_on"], true);
+    assert_eq!(send(&u.app, "PUT", "/chat-ai", &u.cookie, Some(json!({"on": false}))).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(u.get("/chats").await["ai_on"], false);
+    let (chat, _db) = chatgercep().await;
+    let st = AppState::for_test(pool.clone(), Config { chat: Some(chat.clone()), ..Config::for_test() }).await;
+    assert!(BOT.with(|b| b.get()));
+    crm::chat::align(&st, &chat).await.unwrap();
+    assert!(!BOT.with(|b| b.get()));
+    let saved = async || sqlx::query_scalar::<_, Value>("select value from settings where key = 'wa_ai'").fetch_one(&pool).await.unwrap();
+    assert_eq!(saved().await, json!({"on": false, "pending": false}));
+    // Sesudah itu mengikuti ChatGerCep, juga bila diubah dari sana.
+    BOT.with(|b| b.set(true));
+    crm::chat::align(&st, &chat).await.unwrap();
+    assert_eq!(saved().await["on"], true);
+    // ChatGerCep tidak menjawab: sakelarnya tidak pura-pura berubah.
+    let gone = ChatGercep { base: "http://127.0.0.1:1".into(), ..chat };
+    let app = crm::app(AppState::for_test(pool.clone(), Config { chat: Some(gone), ..Config::for_test() }).await);
+    assert_eq!(send(&app, "PUT", "/chat-ai", &u.cookie, Some(json!({"on": false}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(saved().await["on"], true);
 }
 
 #[sqlx::test]
@@ -865,13 +893,15 @@ async fn chat_tanpa_chatgercep_tetap_terbaca(pool: PgPool) {
 
 fn erp_order(id: i64, phone: &str, status: &str, hours_ago: i64) -> crm::erp::ErpOrder {
     let at = chrono::Utc::now() - chrono::Duration::hours(hours_ago);
-    crm::erp::ErpOrder { id, order_no: format!("WA-{id}"), platform: "whatsapp".into(), slot: 1, crm_type: "retail".into(), name: format!("Orang {id}"), phone: phone.into(), city: "Depok".into(), courier: "JNT REG".into(), tracking: String::new(), status: status.into(), refunded: false, total: 100_000, ordered_at: at, shipped_at: None, updated_at: at }
+    crm::erp::ErpOrder { id, order_no: format!("WA-{id}"), platform: "whatsapp".into(), slot: 1, crm_type: "retail".into(), name: format!("Orang {id}"), phone: phone.into(), city: "Depok".into(), courier: "JNT REG".into(), tracking: String::new(), status: status.into(), refunded: false, total: 100_000, ordered_at: at, shipped_at: None, updated_at: at, buyer: String::new() }
 }
 
 #[sqlx::test]
 async fn sistem_memilih_pesan_dari_keadaan_pesanan(pool: PgPool) {
     let (u, seen) = with_meta(pool).await;
     let db = &u.st.db;
+    // Balasan AI dimatikan: pesan berbayar tetap dipilih dan dikirim sendiri.
+    assert_eq!(send(&u.app, "PUT", "/chat-ai", &u.cookie, Some(json!({"on": false}))).await.0, StatusCode::NO_CONTENT);
     // Semua template siap: tiap jenis mendapat yang namanya cocok, tanpa dipilih orang.
     sqlx::query("insert into wa_templates (sendwia_id, name, language, category, body, footer, status, params) values
         (11, 'pesanan_belum_selesai_seruni', 'id', 'UTILITY', 'Halo {{1}}, pesanan {{2}} senilai {{3}} belum selesai.', '', 'APPROVED', '[\"nama\",\"produk\",\"total\"]'),

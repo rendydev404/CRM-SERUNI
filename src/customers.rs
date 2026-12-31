@@ -1,4 +1,4 @@
-//! Pelanggan: satu baris per nomor HP, atau per username Shopee bila nomornya disensor. Ringkasan belanjanya dijaga trigger database (migrations/0001).
+//! Pelanggan: satu baris per nomor HP, atau per akun Shopee / TikTok bila nomornya disensor. Ringkasan belanjanya dijaga trigger database (migrations/0001).
 use crate::{auth::User, cache, channel, error::{ApiResult, AppError}, period::today, phone, state::AppState};
 use axum::{Json, Router, extract::{Path, Query, State}, http::StatusCode, routing::{get, put}};
 use chrono::{DateTime, Utc};
@@ -20,6 +20,10 @@ pub struct CustomerRow {
     pub phone: String,
     /// Username Shopee.
     pub username: Option<String>,
+    /// Username TikTok. Baru diketahui bila orangnya pernah chat.
+    pub tiktok_name: Option<String>,
+    /// Chat TikTok terbarunya.
+    pub shop_chat_id: Option<i64>,
     pub channel: String,
     pub city: String,
     pub orders_count: i32,
@@ -30,7 +34,7 @@ pub struct CustomerRow {
     /// Status pesan otomatis terakhir, null = belum pernah.
     pub wa_status: Option<String>,
 }
-pub const COLS: &str = "c.id, c.name, c.phone, c.username, c.channel, c.city, c.orders_count, c.total_spent, current_date - c.last_order_at::date as days, c.opted_out, w.status as wa_status";
+pub const COLS: &str = "c.id, c.name, c.phone, c.username, c.tiktok_name, (select h.id from shop_chats h where h.user_id = c.tiktok_id order by h.last_at desc, h.id desc limit 1) as shop_chat_id, c.channel, c.city, c.orders_count, c.total_spent, current_date - c.last_order_at::date as days, c.opted_out, w.status as wa_status";
 
 #[derive(Debug, Default, Deserialize)]
 pub struct ListQuery {
@@ -76,7 +80,7 @@ fn filter(b: &mut QueryBuilder<Postgres>, q: &ListQuery) {
     }
     let text = q.q.trim();
     if !text.is_empty() {
-        b.push(" and (c.name ilike ").push_bind(like(text)).push(" or c.username ilike ").push_bind(like(text));
+        b.push(" and (c.name ilike ").push_bind(like(text)).push(" or c.username ilike ").push_bind(like(text)).push(" or c.tiktok_name ilike ").push_bind(like(text));
         if let Some(d) = phone::digits(text) {
             b.push(" or c.phone_key like ").push_bind(format!("%{d}%"));
         }
@@ -121,6 +125,8 @@ pub struct CustomerProfile {
     pub name: String,
     pub phone: String,
     pub username: Option<String>,
+    pub tiktok_name: Option<String>,
+    pub shop_chat_id: Option<i64>,
     pub channel: String,
     pub city: String,
     pub address: String,
@@ -168,7 +174,7 @@ pub struct CustomerDetail {
 }
 
 async fn show(_: User, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<CustomerDetail>> {
-    let profile = sqlx::query_as("select c.id, c.name, c.phone, c.username, c.channel, c.city, c.address, c.note, c.opted_out, c.orders_count, c.total_spent, c.first_order_at, c.last_order_at,
+    let profile = sqlx::query_as("select c.id, c.name, c.phone, c.username, c.tiktok_name, (select h.id from shop_chats h where h.user_id = c.tiktok_id order by h.last_at desc, h.id desc limit 1) as shop_chat_id, c.channel, c.city, c.address, c.note, c.opted_out, c.orders_count, c.total_spent, c.first_order_at, c.last_order_at,
         w.status as wa_status, w.body as wa_body, w.error as wa_error, coalesce(w.sent_at, w.send_at) as wa_at, (select h.id from chats h where h.phone_key = c.phone_key and h.sort_at is not null) as chat_id from customers c left join lateral (select * from wa_messages m where m.customer_id = c.id order by m.id desc limit 1) w on true where c.id = $1").bind(id).fetch_one(&st.db);
     let orders = sqlx::query_as("select id, channel, order_no, cancelled, status, tracking, summary, total, ordered_at from orders where customer_id = $1 order by ordered_at desc, id desc limit 50").bind(id).fetch_all(&st.db);
     let total = sqlx::query_scalar("select count(*) from orders where customer_id = $1").bind(id).fetch_one(&st.db);

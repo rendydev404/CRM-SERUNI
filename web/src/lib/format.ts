@@ -43,8 +43,8 @@ export const waLink = (phone: string, text?: string) => {
 
 /** Profil pembeli di Shopee, tempat tombol Chat-nya berada. */
 export const shopeeLink = (username: string) => `https://shopee.co.id/${encodeURIComponent(username)}`
-/** Pengenal customer di daftar: nomor HP, atau username Shopee bila nomornya disensor. */
-export const contact = (c: { phone: string; username: string | null }) => c.phone || (c.username ? `@${c.username}` : '')
+/** Pengenal customer di daftar: nomor HP, atau username Shopee / TikTok bila nomornya disensor. Kosong bila tidak ada yang diketahui. */
+export const contact = (c: { phone: string; username: string | null; tiktok_name: string | null }) => c.phone || ((c.username ?? c.tiktok_name) ? `@${c.username ?? c.tiktok_name}` : '')
 
 /** Sumber belanja, sama dengan src/channel.rs (dijaga uji di sana). */
 export const CHANNEL: Record<string, string> = {
