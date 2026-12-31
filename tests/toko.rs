@@ -279,3 +279,18 @@ async fn foto_dibaca_sekali_lalu_dipakai(pool: PgPool) {
     assert_eq!(why, ["Foto pembeli: barang pecah", "Pembeli mengirim video, atau foto yang tidak bisa dibaca"]);
     assert_eq!(w.lock().unwrap().sent[2..], [ACK, ACK]);
 }
+
+#[sqlx::test]
+async fn tiktok_per_toko_dan_nomor_pesanan(pool: PgPool) {
+    use crm::market::sync::{Target, catalog, context};
+    sqlx::raw_sql("insert into shop_products (channel, item_id, shop_id, name, price) values ('tiktok', 'A', 2, 'Seruni - Day Cream', 50000), ('tiktok', 'B', 4, '[TOKO 2] Seruni - Day Cream', 60000), ('tiktok', 'C', 4, 'Seruni - Serum', 70000);
+        insert into customers (name, phone, channel, username) values ('contoh', '', 'tiktok', 'contoh');
+        insert into orders (channel, order_no, customer_id, total, summary, ordered_at) select 'tiktok', n, (select max(id) from customers), 99000, 'Day Cream', now() from (values ('588'), ('599')) v (n);
+        insert into shop_chats (channel, shop_id, remote_id, buyer_id, name, last_at) values ('tiktok', 2, 'a', '1', 'satu', now());
+        insert into shop_messages (chat_id, remote_id, by, kind, text, at) select (select max(id) from shop_chats), r, 'customer', k, t, now() from (values ('1', 'order_card', '[Pesanan 588]'), ('2', 'text', 'kapan dikirim kak')) v (r, k, t)").execute(&pool).await.unwrap();
+    let t: Target = sqlx::query_as("select id, channel, shop_id, remote_id, buyer_id, name from shop_chats").fetch_one(&pool).await.unwrap();
+    let (c, _) = context(&pool, &t, None).await.unwrap();
+    assert_eq!(c.products.iter().map(|p| p.price).collect::<Vec<_>>(), [50_000]);
+    assert_eq!(c.orders.len(), 1);
+    assert_eq!(catalog(&pool, "tiktok", None).await.unwrap().len(), 2);
+}

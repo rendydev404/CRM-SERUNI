@@ -293,7 +293,7 @@ async fn try_out(_: User, State(st): State<AppState>, Json(input): Json<AiTestIn
     }
     let ai = st.cfg.ai.as_ref().ok_or_else(|| AppError::conflict("Kunci 9Router belum dipasang di server."))?;
     let c = Context {
-        question: question.into(), products: sync::catalog(&st.db, channel).await?, notes: sync::notes(&st.db).await?,
+        question: question.into(), products: sync::catalog(&st.db, channel, None).await?, notes: sync::notes(&st.db).await?,
         app: if channel == "shopee" { "Shopee" } else { "TikTok Shop" }, ..Default::default()
     };
     let d = brain::decide(&st.http, ai, &c).await.map_err(|e| AppError::bad(format!("AI belum bisa menjawab. {e}")))?;

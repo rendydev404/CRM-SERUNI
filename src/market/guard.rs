@@ -157,7 +157,9 @@ pub fn check(reply: &str, about: &[&Product], asked: &str, orders: &[i64]) -> Ve
     if (t.contains("ready") || t.contains("tersedia") || t.contains("masih ada")) && !["tidak ready", "belum ready", "tidak tersedia", "belum tersedia", "kosong", "habis"].iter().any(|w| t.contains(w)) {
         bad.extend(about.iter().filter(|p| p.stock <= 0).map(|p| format!("{} sedang habis, jangan ditulis ready.", p.short())));
     }
-    if ["whatsapp", "telegram", "instagram", "tokopedia", "lazada", "transfer", "rekening", "dm kami", "no wa", "nomor wa"].iter().any(|w| t.contains(w)) || has_word(&t, &["wa", "tiktok", "ig"]) {
+    // Tautan produk memang memuat nama aplikasi dan nomor panjang, dan diperiksa sendiri di bawah.
+    let plain = t.split_whitespace().filter(|w| !w.contains("http")).collect::<Vec<_>>().join(" ");
+    if ["whatsapp", "telegram", "instagram", "tokopedia", "lazada", "transfer", "rekening", "dm kami", "no wa", "nomor wa"].iter().any(|w| t.contains(w)) || has_word(&plain, &["wa", "tiktok", "ig", "shopee", "oren", "tokped"]) || t.contains("toko hitam") || t.contains("toko orange") {
         bad.push("Jangan mengarahkan pembeli ke luar aplikasi ini atau menyebut aplikasi lain.".into());
     }
     if t.split_whitespace().any(|w| (w.contains("http") || w.contains("www.") || w.contains(".com") || w.contains(".id/")) && !about.iter().any(|p| !p.url.is_empty() && w.contains(&p.url.to_lowercase()))) {
@@ -166,8 +168,6 @@ pub fn check(reply: &str, about: &[&Product], asked: &str, orders: &[i64]) -> Ve
     if t.split(|c: char| !c.is_alphanumeric()).any(|w| w.strip_prefix('p').is_some_and(|n| !n.is_empty() && n.len() <= 4 && n.bytes().all(|b| b.is_ascii_digit()))) {
         bad.push("Kode seperti P12 hanya untuk `produk`. Di balasan tulis nama produknya.".into());
     }
-    // Tautan produk memang memuat nomor panjang, dan sudah diperiksa di atas.
-    let plain = reply.split_whitespace().filter(|w| !w.contains("http")).collect::<Vec<_>>().join(" ");
     if plain.chars().collect::<Vec<_>>().windows(9).any(|w| w.iter().all(char::is_ascii_digit)) {
         bad.push("Jangan menulis nomor panjang.".into());
     }
@@ -250,7 +250,7 @@ mod tests {
     }
     #[test]
     fn keluar_aplikasi_dan_janji() {
-        for s in ["Chat WA kami ya bunda", "Pesan di whatsapp bunda", "Buka www.toko.com bunda", "Hubungi 081234567890 bunda", "Dijamin putih bunda", "Transfer dulu ya bunda"] {
+        for s in ["Chat WA kami ya bunda", "Pesan di whatsapp bunda", "Buka www.toko.com bunda", "Hubungi 081234567890 bunda", "Dijamin putih bunda", "bisa cek toko oren kami ya bunda", "order di Shopee ya bunda", "Transfer dulu ya bunda"] {
             assert!(!check(s, &[], "", &[]).is_empty(), "{s}");
         }
         assert!(check("Boleh bunda, dipakai pagi dan malam ya🥰", &[], "", &[]).is_empty());

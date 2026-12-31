@@ -51,9 +51,19 @@ impl Tiktok<'_> {
         Ok((rows, j["next_page_token"].as_str().filter(|t| !t.is_empty()).map(String::from)))
     }
 
-    pub async fn messages(&self, c: &Conversation) -> Result<Vec<Message>, Problem> {
-        let j = self.call(Method::GET, &format!("/customer_service/202309/conversations/{}/messages", c.id), &[("page_size", "10".into()), ("sort_order", "DESC".into()), ("sort_field", "create_time".into())], None).await?;
-        let mut out: Vec<Message> = j["messages"].as_array().into_iter().flatten().filter_map(read).collect();
+    /// TikTok memberi paling banyak 10 pesan sekali minta, dan banyak yang hanya pemberitahuan. `deep`: percakapan yang belum dikenal diambil sampai 40.
+    pub async fn messages(&self, c: &Conversation, deep: bool) -> Result<Vec<Message>, Problem> {
+        let (mut out, mut token): (Vec<Message>, Option<String>) = (vec![], None);
+        for _ in 0..if deep { 4 } else { 1 } {
+            let mut q = vec![("page_size", "10".to_string()), ("sort_order", "DESC".into()), ("sort_field", "create_time".into())];
+            q.extend(token.take().map(|t| ("page_token", t)));
+            let j = self.call(Method::GET, &format!("/customer_service/202309/conversations/{}/messages", c.id), &q, None).await?;
+            out.extend(j["messages"].as_array().into_iter().flatten().filter_map(read));
+            token = j["next_page_token"].as_str().filter(|t| !t.is_empty()).map(String::from);
+            if token.is_none() {
+                break;
+            }
+        }
         out.sort_by_key(|m| m.at);
         Ok(out)
     }
@@ -78,6 +88,8 @@ fn read(m: &Value) -> Option<Message> {
     };
     let from = match m["sender"]["role"].as_str().unwrap_or_default() {
         "BUYER" => From::Buyer,
+        // Ajakan dan pemberitahuan otomatis dikirim atas nama toko. Tulisan admin selalu punya jenis yang jelas.
+        "SHOP" if kind == "other" => From::System,
         "SHOP" | "CUSTOMER_SERVICE" => From::Shop,
         _ => From::System,
     };
