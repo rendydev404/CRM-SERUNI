@@ -98,6 +98,16 @@ fn useful(line: &&str) -> bool {
     let l = line.trim();
     !l.is_empty() && l.matches('#').count() < 2 && !l.to_lowercase().contains("palette")
 }
+/// " Isinya: Facial Wash, Serum. Ukuran: 100 ML, 20 ML." dari baris "Produk :" dan "Isi :" di deskripsi.
+fn contents(p: &Product) -> String {
+    let line = |keys: &[&str]| {
+        p.description.lines().filter_map(|l| l.split_once(':')).find_map(|(k, v)| {
+            let v = v.split(',').map(str::trim).filter(|v| !v.is_empty()).collect::<Vec<_>>().join(", ");
+            (keys.contains(&k.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str()) && (1..=160).contains(&v.chars().count())).then_some(v)
+        })
+    };
+    [("Isinya", line(&["produk", "isi paket"])), ("Ukuran", line(&["isi", "netto"]))].into_iter().filter_map(|(k, v)| Some(format!(" {k}: {}.", v?.trim_end_matches('.')))).collect()
+}
 /// Listing "[PAKET SELLER]" dan "[SATUAN SELLER]" kembar dengan listing biasa. Selama kosong ia tidak ikut,
 /// supaya produk yang ready tidak dijawab habis.
 fn empty_twin(p: &Product) -> bool {
@@ -114,8 +124,8 @@ fn product(p: &Product) -> Doc {
     // Yang habis ditulis singkat, supaya yang ready lebih dulu ditemukan untuk pertanyaan yang sama.
     let head = match ready(p) {
         false => format!("{short}: {}.", facts(p)),
-        true if p.name == short => format!("{short}: {}. Link: {}", facts(p), p.url),
-        true => format!("{short}: {}. Nama di toko: {}. Link: {}", facts(p), p.name, p.url),
+        true if p.name == short => format!("{short}: {}.{} Link: {}", facts(p), contents(p), p.url),
+        true => format!("{short}: {}.{} Nama di toko: {}. Link: {}", facts(p), contents(p), p.name, p.url),
     };
     let body = pieces(&description).into_iter().enumerate().map(|(i, t)| format!("{short} ({}): {t}", if i == 0 { "keterangan" } else { "lanjutan" }));
     Doc { key: format!("produk:{}", p.item_id), title: short.clone(), text: std::iter::once(head).chain(body).collect::<Vec<_>>().join("\n\n") }
@@ -289,6 +299,9 @@ mod tests {
         assert!(!product(&p).text.contains("Link:"));
         let list = index(&[p.clone(), cream()]).text;
         assert!(list.starts_with("Produk yang ready:\n- Seruni - Exclusive Day Cream") && list.contains("\n\nProduk yang sedang habis:\n- "), "{list}");
+        let set = Product { description: "Brand : Seruni\n•\tProduk : Facial Wash , Serum ,\nIsi :\n• Isi : 100 ML , 20 ML\nCara pakai : malam".into(), ..cream() };
+        assert_eq!(contents(&set), " Isinya: Facial Wash, Serum. Ukuran: 100 ML, 20 ML.");
+        assert!(product(&set).text.contains(", ready. Isinya: Facial Wash, Serum. Ukuran: 100 ML, 20 ML. Nama di toko: ") && contents(&cream()).is_empty());
         for name in ["[SATUAN SELLER] - Seruni Exclusive Day Cream", "[BEST SELLER] [PAKET SELLER] Seruni – Paket Perfect Glowing Set – 4 Pcs"] {
             assert!(empty_twin(&Product { name: name.into(), stock: 0, ..cream() }) && !empty_twin(&Product { name: name.into(), ..cream() }));
         }
