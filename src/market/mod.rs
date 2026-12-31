@@ -2,6 +2,7 @@
 //! token lama hangus begitu diperpanjang, dan ERP bisa kehilangan sambungannya.
 pub mod api;
 pub mod brain;
+pub mod card;
 pub mod guard;
 pub mod shopee;
 pub mod sync;
@@ -63,6 +64,8 @@ pub struct Message {
     pub item_id: Option<String>,
     /// Alamat foto.
     pub media: Option<String>,
+    /// Isi pesan khusus.
+    pub card: Option<card::ShopCard>,
     pub at: DateTime<Utc>,
 }
 

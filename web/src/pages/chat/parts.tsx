@@ -29,7 +29,7 @@ export function Tick({ status, bare }: { status: string | null; bare?: boolean }
 export const when = (at: string) => (isoDate(at) === today() ? jam(at) : tglPendek(isoDate(at)))
 
 /** `ai`: sebutan untuk AI yang menjawab di sini. */
-export function Bubble({ m, sending, ai }: { m: ChatMessage; sending?: boolean; ai?: string }) {
+export function Bubble({ m, sending, ai, body }: { m: ChatMessage; sending?: boolean; ai?: string; /** Isi pesan khusus, menggantikan tulisannya. */ body?: ReactNode }) {
   const mine = m.by !== 'customer'
   const admin = m.by === 'admin'
   return (
@@ -42,7 +42,7 @@ export function Bubble({ m, sending, ai }: { m: ChatMessage; sending?: boolean; 
         mine && <p className="mb-0.5 text-right text-[12px] font-semibold text-muted">{m.by === 'ai' && m.template ? 'Pesan otomatis' : m.by === 'ai' && ai ? ai : LABEL[m.by]}</p>
       )}
       <div className={cx('rounded-xl px-3.5 py-2', mine ? 'rounded-br-sm' : 'rounded-bl-sm', admin ? 'by-admin' : mine ? 'bg-soft' : 'bg-card', sending && 'opacity-60')}>
-        <p className="whitespace-pre-line [overflow-wrap:anywhere]">{linked(m.text)}</p>
+        {body ?? <p className="whitespace-pre-line [overflow-wrap:anywhere]">{linked(m.text)}</p>}
         <p className="num mt-0.5 flex items-center justify-end gap-2 text-[11.5px] text-muted">
           {sending ? 'Mengirim…' : jam(m.at)}
           <Tick status={m.status} />

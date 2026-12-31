@@ -33,8 +33,18 @@ async fn conversations(State(w): State<W>) -> Json<Value> {
     Json(json!({"error": "", "response": {"conversations": list, "page_result": {"more": false}}}))
 }
 async fn messages(State(w): State<W>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+    // Isi obrolan robot, diminta lewat nomor pesannya. Urutannya terbaru dulu seperti Shopee.
+    if q.contains_key("message_id_list") {
+        assert_eq!(q["message_id_list"], "[901,902,903]");
+        let m = |i: &str, from: u64, kind: &str, source: &str, content: Value, at: i64| json!({"message_id": i, "from_id": from, "message_type": kind, "source": source, "content": content, "created_timestamp": at});
+        let buyer = q["conversation_id"].parse::<u64>().unwrap() + 9000;
+        return Json(json!({"error": "", "response": {"messages": [m("903", 1, "faq_liveagent_prompt", "chatbot", json!({}), 30), m("902", 1, "extended_markdown", "chatbot", json!({"text": "Aman, bila iritasi hentikan"}), 20), m("901", buyer, "text", "android", json!({"text": "ini aman buat kulit kering kak?"}), 10)]}}));
+    }
     let id: u64 = q["conversation_id"].parse().unwrap();
     let list: Vec<Value> = w.lock().unwrap().messages.iter().filter(|m| m.0 == id).map(|m| {
+        if m.4 == "ROBOT" {
+            return json!({"message_id": m.1.to_string(), "from_id": id + 9000, "message_type": "bundle_message", "source": "server", "content": {"messages": ["901", "902", "903"]}, "created_timestamp": m.5});
+        }
         // Teks berupa alamat berarti pesan foto.
         let photo = m.4.starts_with("http");
         json!({"message_id": m.1.to_string(), "from_id": if m.2 { id + 9000 } else { 1 }, "message_type": if photo { "image" } else { "text" }, "source": m.3, "content": if photo { json!({"url": m.4}) } else { json!({"text": m.4}) }, "created_timestamp": m.5})
@@ -216,7 +226,7 @@ async fn ai_gangguan_tidak_dicecar(pool: PgPool) {
 #[sqlx::test]
 async fn deskripsi_tiktok_mengikuti_shopee(pool: PgPool) {
     use crm::market::{shopee::Item, sync::{describe, save_items}};
-    let item = |id: &str, name: &str, description: &str| Item { id: id.into(), name: name.into(), description: description.into(), price: 1, stock: 1, models: vec![], url: String::new(), active: true, updated: 1 };
+    let item = |id: &str, name: &str, description: &str| Item { id: id.into(), name: name.into(), description: description.into(), price: 1, stock: 1, models: vec![], url: String::new(), image: String::new(), active: true, updated: 1 };
     async fn tiktok(pool: &PgPool) -> (Option<String>, String) {
         describe(&mut *pool.acquire().await.unwrap()).await.unwrap();
         sqlx::query_as("select twin, description from shop_products where channel = 'tiktok'").fetch_one(pool).await.unwrap()
@@ -245,7 +255,7 @@ async fn konteks_bersih_dan_belajar_dari_admin(pool: PgPool) {
             ('b', '1', 'customer', 'text', 'pertanyaan lama belum dibalas', '40 days'), ('b', '2', 'customer', 'bundle_message', '[Pesan khusus Shopee]', '2 minutes'),
             ('b', '3', 'customer', 'text', 'serum dark spot kapan dipakai?', '1 minute'), ('b', '4', 'customer', 'faq_liveagent', '[Pesan khusus Shopee]', '30 seconds')) v (c, r, b, k, t, ago)").execute(&pool).await.unwrap();
     let t: Target = sqlx::query_as("select id, channel, shop_id, remote_id, buyer_id, name from shop_chats where remote_id = 'b'").fetch_one(&pool).await.unwrap();
-    let (c, _) = context(&pool, &t, None).await.unwrap();
+    let (c, _) = context(&pool, None, &t, None).await.unwrap();
     assert_eq!(c.question, "serum dark spot kapan dipakai?");
     assert_eq!(c.history.iter().map(|h| h.text.as_str()).collect::<Vec<_>>(), ["pertanyaan lama belum dibalas"]);
     assert_eq!(c.examples, [("serum dark spot dipakai kapan kak".to_string(), "malam hari saja ya bunda🥰".to_string())]);
@@ -289,8 +299,27 @@ async fn tiktok_per_toko_dan_nomor_pesanan(pool: PgPool) {
         insert into shop_chats (channel, shop_id, remote_id, buyer_id, name, last_at) values ('tiktok', 2, 'a', '1', 'satu', now());
         insert into shop_messages (chat_id, remote_id, by, kind, text, at) select (select max(id) from shop_chats), r, 'customer', k, t, now() from (values ('1', 'order_card', '[Pesanan 588]'), ('2', 'text', 'kapan dikirim kak')) v (r, k, t)").execute(&pool).await.unwrap();
     let t: Target = sqlx::query_as("select id, channel, shop_id, remote_id, buyer_id, name from shop_chats").fetch_one(&pool).await.unwrap();
-    let (c, _) = context(&pool, &t, None).await.unwrap();
+    let (c, _) = context(&pool, None, &t, None).await.unwrap();
     assert_eq!(c.products.iter().map(|p| p.price).collect::<Vec<_>>(), [50_000]);
     assert_eq!(c.orders.len(), 1);
     assert_eq!(catalog(&pool, "tiktok", None).await.unwrap().len(), 2);
+    // Pesanan TikTok dibaca dari ERP.
+    sqlx::raw_sql("create schema erp; create table erp.orders (id int, platform text, order_ref text, mp_status text, subtotal numeric); create table erp.order_items (id int, order_id int, name text, qty int);
+        insert into erp.orders values (1, 'tiktok', '588', 'AWAITING_COLLECTION', 109000.00), (2, 'shopee', '588', 'COMPLETED', 1); insert into erp.order_items values (1, 1, 'Day Cream', 2), (2, 1, 'Toner', 1)").execute(&pool).await.unwrap();
+    let erp = PgPool::connect_with(pool.connect_options().as_ref().clone().options([("search_path", "erp")])).await.unwrap();
+    let (c, _) = context(&pool, Some(&erp), &t, None).await.unwrap();
+    assert_eq!(c.orders.last().unwrap(), &("588, status sudah dikemas, menunggu diambil kurir: Day Cream x2; Toner".to_string(), 109_000));
+}
+
+#[sqlx::test]
+async fn obrolan_robot_dibuka_dan_dijawab(pool: PgPool) {
+    let (st, w) = setup(&pool, "auto").await;
+    buyer(&w, 1, 100, "ROBOT");
+    w.lock().unwrap().answers = [says("aman ya bunda🥰", &["P1"])].into();
+    round(&st, &mut Memory::default()).await.unwrap();
+    // Pertanyaannya ke robot langsung dijawab, tanpa menyuruh pembeli mengulang. "iritasi" dari robot bukan keluhan pembeli.
+    assert_eq!(w.lock().unwrap().sent, ["aman ya bunda🥰"]);
+    assert!(w.lock().unwrap().asked[0].contains("Pembeli: ini aman buat kulit kering kak?\nRobot: Aman, bila iritasi hentikan"));
+    let card: Value = sqlx::query_scalar("select card from shop_messages where kind = 'bundle_message'").fetch_one(&pool).await.unwrap();
+    assert_eq!((card["kind"].as_str(), card["talk"].as_array().unwrap().len(), card.get("ids")), (Some("robot"), 2, None));
 }

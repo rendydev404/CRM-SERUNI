@@ -85,7 +85,9 @@ pub fn typed(text: &str) -> String {
         out += &rest[..i];
         rest = rest[i..].find(']').map_or("", |e| &rest[i + e + 1..]);
     }
-    out + rest
+    out += rest;
+    // Jawaban robot Shopee juga bukan tulisan pembeli.
+    out.lines().filter(|l| !l.starts_with("Robot: ")).collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]
@@ -105,5 +107,6 @@ mod tests {
         assert_eq!(typed(&format!("ini kak {} cocoknya apa?", s.text)), "ini kak  cocoknya apa?");
         assert_eq!(describe(&json!({"jenis": "produk", "terlihat": "Botol pecah", "perlu_tim": "barang rusak"})).unwrap().human.unwrap(), "barang rusak");
         assert!(describe(&json!({"jenis": ""})).is_none());
+        assert_eq!(typed("[Obrolan dengan robot Shopee]\nPembeli: aman ga?\nRobot: bila iritasi hentikan"), "[Obrolan dengan robot Shopee]\nPembeli: aman ga?");
     }
 }

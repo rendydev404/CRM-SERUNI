@@ -1,5 +1,5 @@
 //! Menyalin chat dan produk toko, lalu membalas atau menyiapkan draf dengan AI.
-use super::{Conversation, From, Message, Problem, Shop, brain::{self, Context, Outcome}, guard::Product, shopee::{Item, Shopee}, shops, tiktok::Tiktok, twin, vision};
+use super::{Conversation, From, Message, Problem, Shop, card::{self, ShopCard}, brain::{self, Context, Outcome}, guard::Product, shopee::{Item, Shopee}, shops, tiktok::Tiktok, twin, vision};
 use crate::{config::{Ai, Market}, state::AppState};
 use chrono::{DateTime, Utc};
 use sqlx::{PgPool, types::Json as Jsonb};
@@ -58,6 +58,9 @@ async fn pull(st: &AppState, c: &Client<'_>, shop: &Shop) -> anyhow::Result<bool
         }
         for v in changed {
             store(&st.db, channel(shop), shop.id, v, &c.messages(v, known.get(&v.id).is_none_or(String::is_empty)).await?).await?;
+            if let Client::Shopee(s) = c {
+                robots(&st.db, s, v).await?;
+            }
             any = true;
         }
         after = next;
@@ -68,6 +71,24 @@ async fn pull(st: &AppState, c: &Client<'_>, shop: &Shop) -> anyhow::Result<bool
     Ok(any)
 }
 
+/// Ambil isi obrolan robot yang baru tersimpan nomornya saja.
+async fn robots(db: &PgPool, c: &Shopee<'_>, v: &Conversation) -> anyhow::Result<()> {
+    let open: Vec<(i64, Jsonb<ShopCard>)> = sqlx::query_as("select m.id, m.card from shop_messages m join shop_chats c on c.id = m.chat_id where c.channel = 'shopee' and c.remote_id = $1 and m.card ? 'ids' order by m.id").bind(&v.id).fetch_all(db).await?;
+    for (id, Jsonb(card)) in open {
+        let mut inside = c.inside(v, &card.ids).await?;
+        let items: Vec<&str> = inside.iter().filter_map(|m| m.item_id.as_deref()).collect();
+        let names: HashMap<String, String> = sqlx::query_as::<_, (String, String)>("select item_id, name from shop_products where channel = 'shopee' and item_id = any($1)").bind(&items).fetch_all(db).await?.into_iter().collect();
+        for m in &mut inside {
+            if let Some(n) = m.item_id.as_ref().and_then(|i| names.get(i)) {
+                m.text = format!("[Produk] {n}");
+            }
+        }
+        let (text, card) = card::robot(&card.text, inside);
+        sqlx::query("update shop_messages set card = $2, text = $3 where id = $1").bind(id).bind(Jsonb(card)).bind(text).execute(db).await?;
+    }
+    Ok(())
+}
+
 pub async fn store(db: &PgPool, channel: &str, shop: i32, v: &Conversation, found: &[Message]) -> sqlx::Result<()> {
     let mut tx = db.begin().await?;
     let chat: i64 = sqlx::query_scalar("insert into shop_chats as c (channel, shop_id, remote_id, buyer_id, name, last_at) values ($1, $2, $3, $4, $5, $6)
@@ -75,17 +96,20 @@ pub async fn store(db: &PgPool, channel: &str, shop: i32, v: &Conversation, foun
         .bind(channel).bind(shop).bind(&v.id).bind(&v.buyer_id).bind(&v.name).bind(v.last_at).fetch_one(&mut *tx).await?;
     let by: Vec<&str> = found.iter().map(|m| match m.from { From::Buyer => "customer", From::System => "system", From::Shop => "admin" }).collect();
     // Pesan toko yang id-nya tercatat di ai_replies adalah tulisan AI, sisanya tulisan admin di aplikasinya.
-    let added: Vec<(String, DateTime<Utc>)> = sqlx::query_as("insert into shop_messages (chat_id, remote_id, by, kind, text, item_id, at, media)
+    let added: Vec<(String, DateTime<Utc>)> = sqlx::query_as("insert into shop_messages (chat_id, remote_id, by, kind, text, item_id, at, media, card)
         select $1, t.id, case when t.by = 'admin' and exists (select 1 from ai_replies r where r.remote_id = t.id) then 'ai' else t.by end, t.kind,
-            case when t.item is null then t.text else t.text || coalesce(' ' || (select p.name from shop_products p where p.channel = $2 and p.item_id = t.item), '') end, t.item, t.at, t.media
-        from unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::timestamptz[], $9::text[]) t (id, by, kind, text, item, at, media) order by t.at
+            case when t.item is null then t.text else t.text || coalesce(' ' || (select p.name from shop_products p where p.channel = $2 and p.item_id = t.item), '') end, t.item, t.at, t.media, t.card
+        from unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::timestamptz[], $9::text[], $10::jsonb[]) t (id, by, kind, text, item, at, media, card) order by t.at
         on conflict (chat_id, remote_id) do nothing returning by, at")
         .bind(chat).bind(channel).bind(found.iter().map(|m| m.id.as_str()).collect::<Vec<_>>()).bind(by).bind(found.iter().map(|m| m.kind.as_str()).collect::<Vec<_>>())
-        .bind(found.iter().map(|m| m.text.as_str()).collect::<Vec<_>>()).bind(found.iter().map(|m| m.item_id.as_deref()).collect::<Vec<_>>()).bind(found.iter().map(|m| m.at).collect::<Vec<_>>()).bind(found.iter().map(|m| m.media.as_deref()).collect::<Vec<_>>()).fetch_all(&mut *tx).await?;
-    // Foto yang tersimpan sebelum alamatnya ikut dicatat.
-    let photos: Vec<(&str, &str)> = found.iter().filter_map(|m| Some((m.id.as_str(), m.media.as_deref()?))).collect();
-    if !photos.is_empty() {
-        sqlx::query("update shop_messages m set media = t.media from unnest($2::text[], $3::text[]) t (id, media) where m.chat_id = $1 and m.remote_id = t.id and m.media is null").bind(chat).bind(photos.iter().map(|p| p.0).collect::<Vec<_>>()).bind(photos.iter().map(|p| p.1).collect::<Vec<_>>()).execute(&mut *tx).await?;
+        .bind(found.iter().map(|m| m.text.as_str()).collect::<Vec<_>>()).bind(found.iter().map(|m| m.item_id.as_deref()).collect::<Vec<_>>()).bind(found.iter().map(|m| m.at).collect::<Vec<_>>()).bind(found.iter().map(|m| m.media.as_deref()).collect::<Vec<_>>()).bind(found.iter().map(|m| m.card.as_ref().map(Jsonb)).collect::<Vec<_>>()).fetch_all(&mut *tx).await?;
+    // Pesan khusus yang tersimpan sebelum isinya ikut dicatat.
+    let cards: Vec<&Message> = found.iter().filter(|m| m.card.is_some()).collect();
+    if !cards.is_empty() {
+        sqlx::query("update shop_messages m set media = coalesce(m.media, t.media), card = t.card, text = case when m.text like '[Pesan khusus%' or m.text = '[Voucher]' then t.text else m.text end
+            from unnest($2::text[], $3::text[], $4::jsonb[], $5::text[]) t (id, media, card, text) where m.chat_id = $1 and m.remote_id = t.id and m.card is null")
+            .bind(chat).bind(cards.iter().map(|m| m.id.as_str()).collect::<Vec<_>>()).bind(cards.iter().map(|m| m.media.as_deref()).collect::<Vec<_>>())
+            .bind(cards.iter().map(|m| m.card.as_ref().map(Jsonb)).collect::<Vec<_>>()).bind(cards.iter().map(|m| m.text.as_str()).collect::<Vec<_>>()).execute(&mut *tx).await?;
     }
     settle(&mut tx, chat).await?;
     sqlx::query("update shop_chats set last_remote = $2 where id = $1").bind(chat).bind(&v.last_id).execute(&mut *tx).await?;
@@ -108,10 +132,10 @@ async fn settle(tx: &mut sqlx::PgConnection, chat: i64) -> sqlx::Result<()> {
 pub async fn save_items(db: &PgPool, shop: i32, items: &[Item]) -> sqlx::Result<()> {
     let mut renamed = false;
     for i in items {
-        renamed |= sqlx::query_scalar::<_, bool>("insert into shop_products (channel, item_id, shop_id, name, description, price, stock, models, url, active, remote_updated) values ('shopee', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-            on conflict (channel, item_id) do update set name = excluded.name, description = excluded.description, price = excluded.price, stock = excluded.stock, models = excluded.models, url = excluded.url, active = excluded.active, remote_updated = excluded.remote_updated, synced_at = now()
+        renamed |= sqlx::query_scalar::<_, bool>("insert into shop_products (channel, item_id, shop_id, name, description, price, stock, models, url, active, remote_updated, image) values ('shopee', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            on conflict (channel, item_id) do update set name = excluded.name, description = excluded.description, price = excluded.price, stock = excluded.stock, models = excluded.models, url = excluded.url, active = excluded.active, remote_updated = excluded.remote_updated, image = excluded.image, synced_at = now()
             returning old.name is distinct from new.name or old.active is distinct from new.active")
-            .bind(&i.id).bind(shop).bind(&i.name).bind(&i.description).bind(i.price).bind(i.stock).bind(Jsonb(&i.models)).bind(&i.url).bind(i.active).bind(i.updated).fetch_one(db).await?;
+            .bind(&i.id).bind(shop).bind(&i.name).bind(&i.description).bind(i.price).bind(i.stock).bind(Jsonb(&i.models)).bind(&i.url).bind(i.active).bind(i.updated).bind(&i.image).fetch_one(db).await?;
     }
     if renamed { forget_twins(db).await } else { Ok(()) }
 }
@@ -146,12 +170,25 @@ async fn tiktok_products(st: &AppState, erp: &PgPool) -> anyhow::Result<()> {
     sqlx::query("insert into shop_products (channel, item_id, shop_id, name, price, stock, models)
             select 'tiktok', * from unnest($1::text[], $2::int[], $3::text[], $4::bigint[], $5::int[], $6::jsonb[])
         on conflict (channel, item_id) do update set name = excluded.name, price = excluded.price, stock = excluded.stock, models = excluded.models, active = true, synced_at = now(),
-            twin = case when shop_products.name = excluded.name then shop_products.twin end")
+            twin = case when shop_products.name = excluded.name then shop_products.twin end, image = case when shop_products.name = excluded.name then shop_products.image else '' end")
         .bind(&ids).bind(rows.iter().map(|r| r.1).collect::<Vec<_>>()).bind(rows.iter().map(|r| r.2.as_str()).collect::<Vec<_>>())
         .bind(rows.iter().map(|r| r.3).collect::<Vec<_>>()).bind(rows.iter().map(|r| r.4).collect::<Vec<_>>()).bind(rows.iter().map(|r| &r.5).collect::<Vec<_>>()).execute(&mut *tx).await?;
     sqlx::query("update shop_products set active = false where channel = 'tiktok' and active and item_id <> all($1)").bind(&ids).execute(&mut *tx).await?;
     describe(&mut tx).await?;
     tx.commit().await?;
+    Ok(())
+}
+/// Foto produk TikTok diminta satu per satu, jadi dicicil: yang pernah muncul di chat dulu. "-" = tidak ada fotonya.
+async fn tiktok_images(db: &PgPool, c: &Tiktok<'_>) -> sqlx::Result<()> {
+    let open: Vec<String> = sqlx::query_scalar("select p.item_id from shop_products p where p.channel = 'tiktok' and p.shop_id = $1 and p.active and p.image = ''
+        order by exists (select 1 from shop_messages m where m.item_id = p.item_id) desc, p.stock <= 0, p.item_id limit 3").bind(c.shop.id).fetch_all(db).await?;
+    for (id, r) in open.iter().zip(futures_util::future::join_all(open.iter().map(|i| c.image(i))).await) {
+        // Gangguan sesaat dicoba lagi di putaran berikutnya hanya bila tokennya yang bermasalah.
+        if r == Err(Problem::Expired) {
+            break;
+        }
+        sqlx::query("update shop_products set image = $2 where channel = 'tiktok' and item_id = $1").bind(id).bind(r.ok().flatten().unwrap_or_else(|| "-".into())).execute(db).await?;
+    }
     Ok(())
 }
 /// Padanannya hanya dicari untuk produk yang belum punya. Deskripsinya sendiri selalu mengikuti Shopee.
@@ -200,14 +237,16 @@ pub async fn mode(db: &PgPool, channel: &str) -> sqlx::Result<String> {
 }
 
 /// Semua yang perlu diketahui AI tentang chat ini. Id = pesan pembeli terakhir yang belum dijawab.
+/// Tombol dan pemberitahuan: ditampilkan ke tim, tetapi bukan sesuatu yang perlu dijawab.
+const QUIET: &[&str] = &["faq_liveagent", "crm_order_rate", "notification", "allocated_service", "other", "voucher", "out_of_stock_reminder_card", "logistics_card"];
 /// `until`: percakapan dibaca sampai saat itu saja, untuk menguji ulang percakapan lama.
-pub async fn context(db: &PgPool, t: &Target, until: Option<DateTime<Utc>>) -> sqlx::Result<(Context, i64)> {
+pub async fn context(db: &PgPool, erp: Option<&PgPool>, t: &Target, until: Option<DateTime<Utc>>) -> sqlx::Result<(Context, i64)> {
     type Row = (i64, String, String, String, Option<String>, DateTime<Utc>);
     let mut rows: Vec<Row> = sqlx::query_as("select id, by, kind, case when seen is null then text else regexp_replace(text, '^\\[Foto\\]', '') || seen end, item_id, at from shop_messages where chat_id = $1 and at <= coalesce($2, 'infinity') order by at desc, id desc limit 90").bind(t.id).bind(until).fetch_all(db).await?;
     rows.reverse();
     let last = rows.iter().rfind(|r| r.1 == "customer").map_or(0, |r| r.0);
     // Tombol dan kartu Shopee tanpa isi hanya menghabiskan ingatan.
-    rows.retain(|r| !r.3.starts_with("[Pesan khusus") && !(r.1 == "system" && r.3.starts_with('[')));
+    rows.retain(|r| !QUIET.contains(&r.2.as_str()) && !r.3.starts_with("[Pesan khusus") && !r.3.starts_with("[Disambungkan") && !(r.1 == "system" && r.3.starts_with('[')));
     // Belum dijawab: pesan pembeli sejak balasan toko terakhir. Yang sudah lewat sehari dari pesan terbarunya hanya jadi riwayat.
     let newest = rows.last().map(|r| r.5).unwrap_or_default();
     let from = rows.iter().rposition(|r| r.1 == "ai" || r.1 == "admin").map_or(0, |i| i + 1);
@@ -217,14 +256,20 @@ pub async fn context(db: &PgPool, t: &Target, until: Option<DateTime<Utc>>) -> s
     let before = rows[..from].iter().rev().filter(|r| r.1 == "customer").take(2).map(|r| r.3.as_str()).collect::<Vec<_>>().join(" ");
     // Nomor pesanan yang dikirim pembeli di chat. Di TikTok ini satu-satunya penghubung ke pesanannya.
     let numbers: Vec<String> = rows.iter().filter_map(|r| Some(r.3.strip_prefix("[Pesanan ")?.split(']').next()?.trim().to_string())).collect();
-    let orders: Vec<(String, i64)> = sqlx::query_as("select to_char(o.ordered_at at time zone 'Asia/Jakarta', 'YYYY-MM-DD') || ', status ' || coalesce(o.status, 'tidak diketahui') || coalesce(', kurir ' || nullif(o.courier, ''), '') || coalesce(', resi ' || nullif(o.tracking, ''), '') || ': ' || coalesce(left(o.summary, 220), ''), o.total
+    let mut orders: Vec<(String, i64)> = sqlx::query_as("select to_char(o.ordered_at at time zone 'Asia/Jakarta', 'YYYY-MM-DD') || ', status ' || coalesce(o.status, 'tidak diketahui') || coalesce(', kurir ' || nullif(o.courier, ''), '') || coalesce(', resi ' || nullif(o.tracking, ''), '') || ': ' || coalesce(left(o.summary, 220), ''), o.total
         from orders o where o.id in (select x.id from orders x join customers c on c.id = x.customer_id where c.username = $1 and $2 = 'shopee' union all select x.id from orders x where x.channel = $2 and x.order_no = any($3))
         order by o.ordered_at desc, o.id desc limit 4").bind(&t.name).bind(&t.channel).bind(&numbers).fetch_all(db).await?;
+    if t.channel == "tiktok" {
+        orders.extend(card::tiktok_orders(erp, &numbers).await.into_iter().map(|(no, o)| {
+            let state = match o.status.as_str() { "unpaid" => "belum dibayar", "paid" => "sudah dibayar, sedang disiapkan toko", "packed" => "sudah dikemas, menunggu diambil kurir", "shipped" => "sedang dikirim kurir", "delivered" => "sudah sampai", "completed" => "selesai", "cancelled" => "dibatalkan", _ => "tidak diketahui" };
+            (format!("{no}, status {state}: {}", o.summary), o.total)
+        }));
+    }
     let c = Context {
         examples: answered(db, t, &question, &before).await?,
         asked_at: until.unwrap_or_else(Utc::now),
         question,
-        photo: open.iter().any(|r| r.2 == "video" || r.2.starts_with("image") && r.3.starts_with("[Foto]")),
+        photo: open.iter().any(|r| r.2 == "video" || r.3.contains("\nPembeli: [Foto]") || r.2.starts_with("image") && r.3.starts_with("[Foto]")),
         cards: rows.iter().filter_map(|r| r.4.clone()).collect(),
         history: rows[..from].iter().map(|r| brain::Said { by: r.1.clone(), text: r.3.clone(), at: r.5 }).collect(),
         products: catalog(db, &t.channel, Some(t.shop_id)).await?,
@@ -314,7 +359,7 @@ pub async fn look(db: &PgPool, http: &reqwest::Client, ai: &Ai, chat: i64, own: 
 async fn answer(st: &AppState, ai: &Ai, c: &Client<'_>, shop: &Shop, t: &Target, auto: bool) -> anyhow::Result<()> {
     let own = match c { Client::Shopee(s) => s.app.base.as_str(), Client::Tiktok(s) => s.app.base.as_str() };
     let alarm = look(&st.db, &st.http, ai, t.id, own, None).await?;
-    let (mut ctx, question) = context(&st.db, t, None).await?;
+    let (mut ctx, question) = context(&st.db, st.erp.as_ref(), t, None).await?;
     ctx.shop = shop.name.clone();
     if question == 0 {
         return Ok(());
@@ -364,7 +409,7 @@ async fn hand_over(st: &AppState, c: &Client<'_>, t: &Target, question: i64, why
 /// AI sedang mati: yang sudah menunggu lama dioper ke tim, supaya pembeli tidak didiamkan.
 async fn rescue(st: &AppState, c: &Client<'_>, shop: &Shop, auto: bool) -> anyhow::Result<()> {
     for t in due(&st.db, channel(shop), shop.id, STUCK_SECONDS).await? {
-        let question = context(&st.db, &t, None).await?.1;
+        let question = context(&st.db, st.erp.as_ref(), &t, None).await?.1;
         let d = brain::Decision { outcome: Outcome::Ignore, about: vec![], model: String::new(), ms: 0, tokens: 0 };
         hand_over(st, c, &t, question, "AI sedang tidak bisa dipakai", &d, auto).await?;
         st.tell("chat");
@@ -471,6 +516,11 @@ pub async fn round(st: &AppState, memory: &mut Memory) -> anyhow::Result<()> {
                 problems.insert(channel(shop), known.map_or_else(|| "Chat terbaru belum bisa disimpan.".into(), Problem::to_string));
                 continue;
             }
+        }
+        if let Client::Tiktok(t) = &c
+            && let Err(e) = tiktok_images(&st.db, t).await
+        {
+            tracing::warn!("foto produk {}: {e}", shop.name);
         }
         let Some(ai) = &st.cfg.ai else { continue };
         let mode = mode(&st.db, channel(shop)).await?;

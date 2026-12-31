@@ -1,5 +1,5 @@
 //! Shopee Open Platform v2: chat dan produk.
-use super::{Conversation, From, Message, Problem, Shop, id};
+use super::{card, Conversation, From, Message, Problem, Shop, id};
 use crate::config::ShopeeApp;
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
@@ -59,6 +59,12 @@ impl Shopee<'_> {
         Ok(out)
     }
 
+    /// Isi obrolan robot, lewat id pesan di dalamnya.
+    pub async fn inside(&self, c: &Conversation, ids: &[String]) -> Result<Vec<Message>, Problem> {
+        let j = self.call(Method::GET, "/api/v2/sellerchat/get_message", &[("conversation_id", c.id.clone()), ("page_size", "50".into()), ("message_id_list", format!("[{}]", ids.join(",")))], None).await?;
+        Ok(j["messages"].as_array().into_iter().flatten().filter_map(|m| read(m, &c.buyer_id)).filter(|m| ids.contains(&m.id)).collect())
+    }
+
     /// Mengembalikan id pesannya. Tidak pernah diulang otomatis: Shopee tidak punya kunci anti-dobel.
     pub async fn send(&self, buyer_id: &str, text: &str) -> Result<String, Problem> {
         let to: i64 = buyer_id.parse().map_err(|_| Problem::Other("Id pembeli tidak wajar.".into()))?;
@@ -101,6 +107,7 @@ impl Shopee<'_> {
             out.push(Item {
                 price: if models.is_empty() { price(b) } else { models.iter().map(|m| m.price).min().unwrap_or(0) },
                 stock: if models.is_empty() { stock(b) } else { models.iter().map(|m| m.stock).sum() },
+                image: b["image"]["image_url_list"][0].as_str().filter(|u| u.starts_with("https://")).unwrap_or_default().into(),
                 active: b["item_status"] == "NORMAL", name: b["item_name"].as_str().unwrap_or_default().trim().into(), description: text,
                 updated: b["update_time"].as_i64().unwrap_or(0), url: format!("https://shopee.co.id/product/{}/{item}", self.shop.external_id), id: item, models,
             });
@@ -124,24 +131,16 @@ pub struct Item {
     pub stock: i32,
     pub models: Vec<Model>,
     pub url: String,
+    pub image: String,
     pub active: bool,
     pub updated: i64,
 }
 
 fn read(m: &Value, buyer: &str) -> Option<Message> {
     let kind = m["message_type"].as_str().unwrap_or("text").to_string();
-    let text = match kind.as_str() {
-        "text" => m["content"]["text"].as_str().unwrap_or_default().trim().to_string(),
-        "image" | "image_with_text" => format!("[Foto] {}", m["content"]["text"].as_str().unwrap_or_default()).trim().to_string(),
-        "video" => "[Video]".into(),
-        "sticker" => "[Stiker]".into(),
-        "item" => "[Produk]".into(),
-        "order" => format!("[Pesanan {}]", id(&m["content"]["order_sn"])),
-        "voucher" => "[Voucher]".into(),
-        _ => "[Pesan khusus Shopee]".into(),
-    };
-    let media = match kind.as_str() { "image" => m["content"]["url"].as_str(), "image_with_text" => m["content"]["image_url"].as_str(), _ => None }.filter(|u| u.starts_with("http")).map(String::from);
+    let (text, card) = if kind == "text" { (m["content"]["text"].as_str().unwrap_or_default().trim().to_string(), None) } else { card::shopee(&kind, &m["content"]) };
+    let media = card.as_ref().filter(|c| c.kind == "photo" && !c.url.is_empty()).map(|c| c.url.clone());
     // Balasan otomatis Shopee ("di luar jam operasional", FAQ, voucher sambutan) dikirim atas nama toko oleh "server".
-    let from = if id(&m["from_id"]) == buyer { From::Buyer } else if m["source"] == "server" { From::System } else { From::Shop };
-    Some(Message { id: id(&m["message_id"]), from, item_id: Some(id(&m["content"]["item_id"])).filter(|i| kind == "item" && !i.is_empty()), media, text, kind, at: DateTime::from_timestamp(m["created_timestamp"].as_i64()?, 0)? }).filter(|m| !m.id.is_empty() && !m.text.is_empty())
+    let from = if id(&m["from_id"]) == buyer { From::Buyer } else if m["source"] == "server" || m["source"] == "chatbot" || kind == "crm_order_rate" || kind == "notification" { From::System } else { From::Shop };
+    Some(Message { id: id(&m["message_id"]), from, item_id: Some(id(&m["content"]["item_id"])).filter(|i| kind == "item" && !i.is_empty()), media, card, text, kind, at: DateTime::from_timestamp(m["created_timestamp"].as_i64()?, 0)? }).filter(|m| !m.id.is_empty() && !m.text.is_empty())
 }

@@ -1,5 +1,5 @@
 //! TikTok Shop Partner API (202309): layanan pelanggan. Bekerja begitu izin "Customer Service" disetujui dan tokonya disambungkan ulang di ERP.
-use super::{Conversation, From, Message, Problem, Shop, id};
+use super::{card, Conversation, From, Message, Problem, Shop, id};
 use crate::config::TiktokApp;
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
@@ -68,6 +68,13 @@ impl Tiktok<'_> {
         Ok(out)
     }
 
+    /// Foto utama satu produk, versi kecil. None: produknya tidak punya foto atau bukan milik toko ini.
+    pub async fn image(&self, product: &str) -> Result<Option<String>, Problem> {
+        let j = self.call(Method::GET, &format!("/product/202309/products/{product}"), &[], None).await?;
+        let m = &j["main_images"][0];
+        Ok(m["thumb_urls"][0].as_str().or(m["urls"][0].as_str()).filter(|u| u.starts_with("https://")).map(String::from))
+    }
+
     pub async fn send(&self, conversation: &str, text: &str) -> Result<String, Problem> {
         let j = self.call(Method::POST, &format!("/customer_service/202309/conversations/{conversation}/messages"), &[], Some(&json!({"type": "TEXT", "content": json!({"content": text}).to_string()}))).await?;
         Some(id(&j["message_id"])).filter(|i| !i.is_empty()).ok_or_else(|| Problem::Other("TikTok tidak memberi nomor pesannya.".into()))
@@ -78,20 +85,14 @@ fn read(m: &Value) -> Option<Message> {
     let kind = m["type"].as_str().unwrap_or("TEXT").to_lowercase();
     // Isi pesannya JSON di dalam teks.
     let content: Value = m["content"].as_str().and_then(|c| serde_json::from_str(c).ok()).unwrap_or(Value::Null);
-    let text = match kind.as_str() {
-        "text" => content["content"].as_str().unwrap_or_default().trim().to_string(),
-        "image" => "[Foto]".into(),
-        "video" => "[Video]".into(),
-        "product_card" => "[Produk]".into(),
-        "order_card" => format!("[Pesanan {}]", id(&content["order_id"])),
-        _ => "[Pesan khusus TikTok]".into(),
-    };
+    let (text, card) = if kind == "text" { (content["content"].as_str().unwrap_or_default().trim().to_string(), None) } else { card::tiktok(&kind, &content) };
+    let media = card.as_ref().filter(|c| c.kind == "photo" && !c.url.is_empty()).map(|c| c.url.clone());
     let from = match m["sender"]["role"].as_str().unwrap_or_default() {
         "BUYER" => From::Buyer,
         // Ajakan dan pemberitahuan otomatis dikirim atas nama toko. Tulisan admin selalu punya jenis yang jelas.
-        "SHOP" if kind == "other" => From::System,
+        "SHOP" | "CUSTOMER_SERVICE" if kind == "other" || kind == "notification" => From::System,
         "SHOP" | "CUSTOMER_SERVICE" => From::Shop,
         _ => From::System,
     };
-    Some(Message { id: id(&m["id"]), from, item_id: Some(id(&content["product_id"])).filter(|i| kind == "product_card" && !i.is_empty()), media: content["url"].as_str().filter(|u| kind == "image" && u.starts_with("http")).map(String::from), text, kind: if kind == "product_card" { "item".into() } else { kind }, at: DateTime::from_timestamp(m["create_time"].as_i64()?, 0)? }).filter(|m| !m.id.is_empty() && !m.text.is_empty())
+    Some(Message { id: id(&m["id"]), from, item_id: Some(id(&content["product_id"])).filter(|i| kind == "product_card" && !i.is_empty()), media, card, text, kind: if kind == "product_card" { "item".into() } else { kind }, at: DateTime::from_timestamp(m["create_time"].as_i64()?, 0)? }).filter(|m| !m.id.is_empty() && !m.text.is_empty())
 }

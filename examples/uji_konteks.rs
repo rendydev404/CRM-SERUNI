@@ -21,7 +21,7 @@ async fn main() -> anyhow::Result<()> {
         async move {
             let t: Target = sqlx::query_as("select id, channel, shop_id, remote_id, buyer_id, name from shop_chats where id = $1").bind(chat).fetch_one(&st.db).await.unwrap();
             let alarm = look(&st.db, &st.http, cfg, chat, "", Some(until)).await.unwrap();
-            let (c, _) = context(&st.db, &t, Some(until)).await.unwrap();
+            let (c, _) = context(&st.db, None, &t, Some(until)).await.unwrap();
             let talk: String = c.history.iter().rev().take(14).rev().map(|h| format!("{}: {}\n", h.by, h.text)).collect::<String>() + &format!("customer: {}", c.question);
             let d = match brain::decide(&st.http, cfg, &c).await { Ok(d) => d, Err(e) => return json!({"chat": chat, "galat": e}) };
             let (kind, text) = match &d.outcome {

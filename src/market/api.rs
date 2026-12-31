@@ -1,10 +1,11 @@
 //! Layar Chat untuk Shopee dan TikTok, serta halaman Pengetahuan AI.
-use super::{Problem, brain::{self, Context, Outcome}, sync::{self, Target}};
+use super::{Problem, brain::{self, Context, Outcome}, card::{self, CardOrder, ShopCard}, sync::{self, Target}};
 use crate::{auth::{Admin, User}, chat::{self, ChatAiInput, ChatCustomer, ReplyInput}, customers::like, error::{ApiResult, AppError, Fields}, state::AppState};
 use axum::{Json, Router, extract::{Path, Query, State}, http::StatusCode, routing::{get, post, put}};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, QueryBuilder, types::Json as Jsonb};
+use std::collections::HashMap;
 use ts_rs::TS;
 
 const TAKE_OVER_HOURS: i32 = 24;
@@ -111,6 +112,11 @@ pub struct ShopMessage {
     pub by: String,
     pub text: String,
     pub at: DateTime<Utc>,
+    /// Isi pesan khusus. Kosong untuk teks biasa, dan untuk kartu yang isinya tidak diberikan aplikasinya.
+    #[sqlx(json(nullable))]
+    pub card: Option<ShopCard>,
+    /// Isi foto yang dibaca AI.
+    pub seen: Option<String>,
 }
 #[derive(Debug, Serialize, TS)]
 #[ts(export)]
@@ -129,17 +135,51 @@ pub struct ThreadQuery {
     #[serde(default)]
     pub limit: i64,
 }
+/// Lengkapi kartu dengan data terkini: foto, harga, dan stok produk, serta keadaan pesanan.
+async fn fill(db: &sqlx::PgPool, erp: Option<&sqlx::PgPool>, channel: &str, messages: &mut [ShopMessage]) -> sqlx::Result<()> {
+    let cards = || messages.iter().filter_map(|m| m.card.as_ref());
+    let items: Vec<String> = cards().flat_map(|c| c.products.iter().chain(c.talk.iter().filter_map(|l| l.product.as_ref()))).map(|p| p.id.clone()).collect();
+    let numbers: Vec<String> = cards().filter(|c| c.kind == "order").map(|c| c.code.clone()).collect();
+    type Row = (String, String, String, String, Option<i64>, i32);
+    let products = async {
+        if items.is_empty() { return Ok(vec![]) }
+        sqlx::query_as::<_, Row>("select p.item_id, p.name, coalesce(nullif(nullif(p.image, ''), '-'), s.image, ''), p.url, case when p.channel = 'shopee' then p.price end, p.stock
+            from shop_products p left join shop_products s on s.channel = 'shopee' and s.item_id = p.twin where p.channel = $1 and p.item_id = any($2)").bind(channel).bind(&items).fetch_all(db).await
+    };
+    let orders = async {
+        if numbers.is_empty() { return Ok(vec![]) }
+        if channel == "tiktok" { return Ok(card::tiktok_orders(erp, &numbers).await.into_iter().map(|(n, o)| (n, o.status, o.total, o.summary)).collect()) }
+        sqlx::query_as::<_, (String, String, i64, String)>("select order_no, coalesce(status, ''), total, left(summary, 200) from orders where channel = $1 and order_no = any($2)").bind(channel).bind(&numbers).fetch_all(db).await
+    };
+    let (products, orders) = tokio::try_join!(products, orders)?;
+    let products: HashMap<String, Row> = products.into_iter().map(|p| (p.0.clone(), p)).collect();
+    let orders: HashMap<String, CardOrder> = orders.into_iter().map(|o| (o.0, CardOrder { status: o.1, total: o.2, summary: o.3 })).collect();
+    for card in messages.iter_mut().filter_map(|m| m.card.as_mut()) {
+        for p in card.products.iter_mut().chain(card.talk.iter_mut().filter_map(|l| l.product.as_mut())) {
+            if let Some((_, name, image, url, price, stock)) = products.get(&p.id) {
+                p.name.clone_from(name);
+                p.image.clone_from(image);
+                p.url.clone_from(url);
+                p.price = p.price.or(*price);
+                p.stock = p.stock.or(Some(*stock));
+            }
+        }
+        card.order = orders.get(&card.code).filter(|_| card.kind == "order").cloned();
+    }
+    Ok(())
+}
 async fn show(_: User, State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<ThreadQuery>) -> ApiResult<Json<ShopThread>> {
     let limit = q.limit.clamp(50, 1000);
     let t = sync::target(&st.db, id).await?;
     let chat = sqlx::query_as::<_, ShopChatRow>(sqlx::AssertSqlSafe(format!("select {} from shop_chats c where c.id = $1", columns()))).bind(id).fetch_one(&st.db);
-    let messages = sqlx::query_as::<_, ShopMessage>("select id, by, text, at from shop_messages where chat_id = $1 order by at desc, id desc limit $2").bind(id).bind(limit + 1).fetch_all(&st.db);
+    let messages = sqlx::query_as::<_, ShopMessage>("select id, by, text, at, card - 'ids' as card, seen from shop_messages where chat_id = $1 order by at desc, id desc limit $2").bind(id).bind(limit + 1).fetch_all(&st.db);
     let customer = sqlx::query_as::<_, ChatCustomer>("select c.id, c.orders_count, c.total_spent, c.last_order_at, (select summary from orders o where o.customer_id = c.id and not o.cancelled order by o.ordered_at desc, o.id desc limit 1) as last_summary from customers c where c.username = $1 and $2 = 'shopee'").bind(&t.name).bind(&t.channel).fetch_optional(&st.db);
     let draft = sqlx::query_scalar::<_, String>("select r.text from ai_replies r join shop_chats c on c.id = r.chat_id where r.chat_id = $1 and r.action = 'draft' and c.last_by = 'customer' and r.question_id = (select max(m.id) from shop_messages m where m.chat_id = $1 and m.by = 'customer') order by r.id desc limit 1").bind(id).fetch_optional(&st.db);
     let (chat, mut messages, customer, draft, mode) = tokio::try_join!(chat, messages, customer, draft, sync::mode(&st.db, &t.channel))?;
     let more = messages.len() as i64 > limit;
     messages.truncate(limit as usize);
     messages.reverse();
+    fill(&st.db, st.erp.as_ref(), &t.channel, &mut messages).await?;
     Ok(Json(ShopThread { chat, channel: t.channel, customer, messages, more, draft, mode }))
 }
 async fn reply(User(me): User, State(st): State<AppState>, Path(id): Path<i64>, Json(input): Json<ReplyInput>) -> ApiResult<StatusCode> {

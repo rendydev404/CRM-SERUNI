@@ -11,6 +11,7 @@ import { chatRoute } from '@/router'
 import { Button, Chip, cx, Empty, ErrorBox, Skeleton } from '@/ui'
 import { CHANNEL } from '@/ui/brands'
 import { Search } from '@/ui/Search'
+import { cardBody, Note, noteText } from './Card'
 import { Bubble, when, WHO, WriteBox } from './parts'
 
 const NO_PERMISSION = 'Izin chat belum diberikan'
@@ -169,14 +170,17 @@ export function ShopThreadView({ id, every }: { id: number; every: number }) {
           {d.messages.map((m, i) => {
             const day = isoDate(m.at)
             const prev = d.messages[i - 1]
+            const note = noteText(m.text, m.card)
+            // Kartu otomatis yang beruntun cukup disebut sekali.
+            if (note && prev && isoDate(prev.at) === day && noteText(prev.text, prev.card) === note) return null
             return (
               <Fragment key={m.id}>
                 {(!prev || isoDate(prev.at) !== day) && <p className="my-2 justify-self-center rounded-full bg-card px-3 py-1 text-[12.5px] font-medium text-muted">{day === today() ? 'Hari ini' : tgl(day)}</p>}
-                <Bubble m={bubble(m)} ai="AI Seruni" />
+                {note ? <Note>{note}</Note> : <Bubble m={bubble(m)} ai="AI Seruni" body={m.card ? cardBody(m.card, m.seen) : undefined} />}
               </Fragment>
             )
           })}
-          {reply.isPending && <Bubble m={bubble({ id: 0, by: 'admin', text: reply.variables, at: new Date(reply.submittedAt).toISOString() })} sending />}
+          {reply.isPending && <Bubble m={bubble({ id: 0, by: 'admin', text: reply.variables, at: new Date(reply.submittedAt).toISOString(), card: null, seen: null })} sending />}
         </div>
       </div>
       <WriteBox id={`toko${id}`} max={1000} busy={reply.isPending} suggest={d.draft} send={(text, failed) => reply.mutate(text, { onError: failed })}>
