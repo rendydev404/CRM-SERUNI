@@ -1,5 +1,5 @@
 //! Menyalin chat dan produk toko, lalu membalas atau menyiapkan draf dengan AI.
-use super::{Conversation, From, Message, Problem, Shop, brain::{self, Context, Outcome}, guard::Product, shopee::{Item, Shopee}, shops, tiktok::Tiktok, vision};
+use super::{Conversation, From, Message, Problem, Shop, brain::{self, Context, Outcome}, guard::Product, shopee::{Item, Shopee}, shops, tiktok::Tiktok, twin, vision};
 use crate::{config::{Ai, Market}, state::AppState};
 use chrono::{DateTime, Utc};
 use sqlx::{PgPool, types::Json as Jsonb};
@@ -154,11 +154,15 @@ async fn tiktok_products(st: &AppState, erp: &PgPool) -> anyhow::Result<()> {
     tx.commit().await?;
     Ok(())
 }
-/// Kemiripan nama mahal, jadi padanannya hanya dicari untuk produk yang belum punya. Deskripsinya sendiri selalu mengikuti Shopee.
+/// Padanannya hanya dicari untuk produk yang belum punya. Deskripsinya sendiri selalu mengikuti Shopee.
 pub async fn describe(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
-    sqlx::query("update shop_products t set twin = coalesce((select s.item_id from shop_products s cross join lateral (select similarity(s.name, t.name) as near) n
-            where s.channel = 'shopee' and s.active and n.near > 0.45 order by n.near desc, s.item_id limit 1), '')
-        where t.channel = 'tiktok' and t.active and t.twin is null").execute(&mut *tx).await?;
+    let open: Vec<(String, String)> = sqlx::query_as("select item_id, name from shop_products where channel = 'tiktok' and active and twin is null").fetch_all(&mut *tx).await?;
+    if !open.is_empty() {
+        let known: Vec<(String, String)> = sqlx::query_as("select item_id, name from shop_products where channel = 'shopee' and active order by item_id").fetch_all(&mut *tx).await?;
+        let found = twin::find(&open.iter().map(|o| o.1.clone()).collect::<Vec<_>>(), &known.iter().map(|k| k.1.clone()).collect::<Vec<_>>());
+        let twins: Vec<&str> = found.iter().map(|f| f.map_or("", |i| known[i].0.as_str())).collect();
+        sqlx::query("update shop_products t set twin = f.twin from unnest($1::text[], $2::text[]) f (id, twin) where t.channel = 'tiktok' and t.item_id = f.id").bind(open.iter().map(|o| o.0.as_str()).collect::<Vec<_>>()).bind(twins).execute(&mut *tx).await?;
+    }
     sqlx::query("update shop_products t set description = coalesce(s.description, '')
         from shop_products o left join shop_products s on s.channel = 'shopee' and s.item_id = o.twin
         where o.channel = 'tiktok' and o.active and t.channel = o.channel and t.item_id = o.item_id and t.description <> coalesce(s.description, '')").execute(&mut *tx).await?;
@@ -226,7 +230,7 @@ pub async fn context(db: &PgPool, t: &Target, until: Option<DateTime<Utc>>) -> s
         products: catalog(db, &t.channel, Some(t.shop_id)).await?,
         orders,
         notes: notes(db).await?,
-        app: if t.channel == "shopee" { "Shopee" } else { "TikTok Shop" },
+        app: if t.channel == "shopee" { "Shopee" } else { "TikTok Shop" }, shop: String::new(),
     };
     Ok((c, last))
 }
@@ -311,6 +315,7 @@ async fn answer(st: &AppState, ai: &Ai, c: &Client<'_>, shop: &Shop, t: &Target,
     let own = match c { Client::Shopee(s) => s.app.base.as_str(), Client::Tiktok(s) => s.app.base.as_str() };
     let alarm = look(&st.db, &st.http, ai, t.id, own, None).await?;
     let (mut ctx, question) = context(&st.db, t, None).await?;
+    ctx.shop = shop.name.clone();
     if question == 0 {
         return Ok(());
     }

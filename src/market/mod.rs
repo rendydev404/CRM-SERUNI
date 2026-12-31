@@ -6,6 +6,7 @@ pub mod guard;
 pub mod shopee;
 pub mod sync;
 pub mod tiktok;
+pub mod twin;
 pub mod vision;
 
 use base64::{Engine, engine::general_purpose::STANDARD};

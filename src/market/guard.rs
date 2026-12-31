@@ -23,6 +23,8 @@ impl Product {
     pub fn short(&self) -> String {
         let pcs = self.name.rfind('[').filter(|i| self.name[*i..].to_lowercase().contains("pcs")).map(|i| self.name[i..].replace(' ', "")).unwrap_or_default();
         let name = self.name.replace('–', "-");
+        // Penanda gudang di depan nama, bukan untuk pembeli.
+        let name = name.trim_start().strip_prefix('[').and_then(|n| n.split_once(']')).filter(|n| n.0.to_lowercase().contains("toko")).map_or(name.as_str(), |n| n.1).trim().to_string();
         let cut = ["Membantu", "Untuk Membantu", "Untuk Mencerahkan", "Untuk Menyamarkan", "Mencerahkan dan", "Menyamarkan"].iter().filter_map(|w| name.find(w)).filter(|i| *i > 12).min().unwrap_or(name.len());
         let short = name[..cut].trim().trim_end_matches(['-', ',', '&']).trim().to_string();
         if pcs.is_empty() || short.contains('[') && short.to_lowercase().contains("pcs") { short } else { format!("{short} {pcs}") }
@@ -165,6 +167,9 @@ pub fn check(reply: &str, about: &[&Product], asked: &str, orders: &[i64]) -> Ve
     if t.split_whitespace().any(|w| (w.contains("http") || w.contains("www.") || w.contains(".com") || w.contains(".id/")) && !about.iter().any(|p| !p.url.is_empty() && w.contains(&p.url.to_lowercase()))) {
         bad.push("Tautan hanya boleh tautan produk dari data.".into());
     }
+    if t.contains("[toko") || has_word(&plain, &["anda"]) || ["asisten virtual", "terima kasih telah menghubungi", "atas ketidaknyamanan"].iter().any(|w| t.contains(w)) {
+        bad.push("Terlalu kaku atau memuat label gudang. Tulis seperti admin: panggil \"bunda\", sebut diri \"kami\".".into());
+    }
     if t.split(|c: char| !c.is_alphanumeric()).any(|w| w.strip_prefix('p').is_some_and(|n| !n.is_empty() && n.len() <= 4 && n.bytes().all(|b| b.is_ascii_digit()))) {
         bad.push("Kode seperti P12 hanya untuk `produk`. Di balasan tulis nama produknya.".into());
     }
@@ -210,6 +215,7 @@ mod tests {
         assert_eq!(check("Masih ready bunda🥰", &[&p("Face Mist", 1, 0, "")], "", &[]).len(), 1);
         assert!(check("Mohon maaf sedang habis bunda, belum ready🥰", &[&p("Face Mist", 1, 0, "")], "", &[]).is_empty());
         assert_eq!(day.short(), "Seruni - Double Exclusive Day Cream [2Pcs]");
+        assert_eq!(p("[TOKO 2] Seruni - Lip Serum - Membantu Melembabkan [ 1 Pcs ]", 1, 1, "").short(), "Seruni - Lip Serum [1Pcs]");
     }
     #[test]
     fn ibu_hamil_dan_menyusui() {
