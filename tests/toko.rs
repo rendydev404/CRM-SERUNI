@@ -28,7 +28,8 @@ const NOW: fn() -> i64 = || chrono::Utc::now().timestamp();
 async fn conversations(State(w): State<W>) -> Json<Value> {
     let w = w.lock().unwrap();
     let mut last: HashMap<u64, &(u64, u64, bool, &str, String, i64)> = HashMap::new();
-    for m in &w.messages { last.insert(m.0, m); }
+    // Percakapan 50 ke atas sudah terlalu lama untuk masuk daftar.
+    for m in w.messages.iter().filter(|m| m.0 < 50) { last.insert(m.0, m); }
     let list: Vec<Value> = last.values().map(|m| json!({"conversation_id": m.0.to_string(), "to_id": m.0 + 9000, "to_name": format!("pembeli{}", m.0), "latest_message_id": m.1.to_string(), "last_message_timestamp": m.5 * 1_000_000_000})).collect();
     Json(json!({"error": "", "response": {"conversations": list, "page_result": {"more": false}}}))
 }
@@ -322,4 +323,16 @@ async fn obrolan_robot_dibuka_dan_dijawab(pool: PgPool) {
     assert!(w.lock().unwrap().asked[0].contains("Pembeli: ini aman buat kulit kering kak?\nRobot: Aman, bila iritasi hentikan"));
     let card: Value = sqlx::query_scalar("select card from shop_messages where kind = 'bundle_message'").fetch_one(&pool).await.unwrap();
     assert_eq!((card["kind"].as_str(), card["talk"].as_array().unwrap().len(), card.get("ids")), (Some("robot"), 2, None));
+}
+
+#[sqlx::test]
+async fn chat_lama_dicicil(pool: PgPool) {
+    let (st, w) = setup(&pool, "off").await;
+    sqlx::query("insert into shop_chats (channel, shop_id, remote_id, buyer_id, name, last_at) values ('shopee', 1, '60', '9060', 'lama', now() - interval '30 days'), ('shopee', 1, '61', '9061', 'kosong', now() - interval '40 days')").execute(&pool).await.unwrap();
+    w.lock().unwrap().messages.push((60, 600, true, "android", "https://cf.shopee.co.id/file/a".into(), NOW() - 86_400 * 30));
+    let mut m = Memory::default();
+    for _ in 0..2 { round(&st, &mut m).await.unwrap(); }
+    let rows: Vec<(String, String)> = sqlx::query_as("select name, last_remote from shop_chats where remote_id in ('60', '61') order by remote_id").fetch_all(&pool).await.unwrap();
+    assert_eq!(rows, [("lama".to_string(), "600".to_string()), ("kosong".into(), "-".into())]);
+    assert_eq!(sqlx::query_scalar::<_, String>("select card->>'kind' from shop_messages where remote_id = '600'").fetch_one(&pool).await.unwrap(), "photo");
 }

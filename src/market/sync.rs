@@ -71,6 +71,26 @@ async fn pull(st: &AppState, c: &Client<'_>, shop: &Shop) -> anyhow::Result<bool
     Ok(any)
 }
 
+/// Chat lama yang diminta diambil ulang (`last_remote` kosong) tetapi sudah terlalu jauh di bawah daftar. Dicicil supaya balasan AI tidak tertahan.
+async fn catch_up(db: &PgPool, c: &Client<'_>, shop: &Shop) -> anyhow::Result<()> {
+    let old: Vec<(i64, String, String)> = sqlx::query_as("select id, remote_id, buyer_id from shop_chats where channel = $1 and shop_id = $2 and last_remote = '' order by last_at desc, id desc limit 2").bind(channel(shop)).bind(shop.id).fetch_all(db).await?;
+    for (id, remote, buyer) in old {
+        let mut v = Conversation { id: remote, buyer_id: buyer, name: String::new(), last_id: "-".into(), last_at: Utc::now() };
+        match c.messages(&v, true).await {
+            Ok(found) => {
+                v.last_id = found.last().map_or("-".into(), |m| m.id.clone());
+                store(db, channel(shop), shop.id, &v, &found).await?;
+                if let Client::Shopee(s) = c {
+                    robots(db, s, &v).await?;
+                }
+            }
+            Err(Problem::Expired) => return Ok(()),
+            // Percakapan yang tidak lagi diberikan aplikasinya cukup dicoba sekali.
+            Err(_) => { sqlx::query("update shop_chats set last_remote = '-' where id = $1").bind(id).execute(db).await?; }
+        }
+    }
+    Ok(())
+}
 /// Ambil isi obrolan robot yang baru tersimpan nomornya saja.
 async fn robots(db: &PgPool, c: &Shopee<'_>, v: &Conversation) -> anyhow::Result<()> {
     let open: Vec<(i64, Jsonb<ShopCard>)> = sqlx::query_as("select m.id, m.card from shop_messages m join shop_chats c on c.id = m.chat_id where c.channel = 'shopee' and c.remote_id = $1 and m.card ? 'ids' order by m.id").bind(&v.id).fetch_all(db).await?;
@@ -115,7 +135,7 @@ pub async fn store(db: &PgPool, channel: &str, shop: i32, v: &Conversation, foun
     sqlx::query("update shop_chats set last_remote = $2 where id = $1").bind(chat).bind(&v.last_id).execute(&mut *tx).await?;
     // Admin membalas dari aplikasinya: AI diam dulu, dan urusan yang dioper dianggap sudah ditangani.
     if let Some(at) = added.iter().filter(|a| a.0 == "admin").map(|a| a.1).max() {
-        sqlx::query("update shop_chats set handoff = null, paused_until = greatest(paused_until, $2 + make_interval(mins => $3)) where id = $1").bind(chat).bind(at).bind(ADMIN_MINUTES).execute(&mut *tx).await?;
+        sqlx::query("update shop_chats set handoff = case when $2 >= coalesce(customer_at, $2) then null else handoff end, paused_until = greatest(paused_until, $2 + make_interval(mins => $3)) where id = $1").bind(chat).bind(at).bind(ADMIN_MINUTES).execute(&mut *tx).await?;
     }
     tx.commit().await
 }
@@ -516,6 +536,9 @@ pub async fn round(st: &AppState, memory: &mut Memory) -> anyhow::Result<()> {
                 problems.insert(channel(shop), known.map_or_else(|| "Chat terbaru belum bisa disimpan.".into(), Problem::to_string));
                 continue;
             }
+        }
+        if let Err(e) = catch_up(&st.db, &c, shop).await {
+            tracing::warn!("chat lama {}: {e:#}", shop.name);
         }
         if let Client::Tiktok(t) = &c
             && let Err(e) = tiktok_images(&st.db, t).await
