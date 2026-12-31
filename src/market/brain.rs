@@ -80,7 +80,7 @@ CATATAN TOKO
 JAWAB HANYA dengan satu objek JSON:
 {{"aksi": "balas" | "cari" | "oper" | "abaikan", "balasan": "teks untuk pembeli", "produk": ["P1"], "alasan": "singkat"}}
 - "cari": kamu perlu deskripsi lengkap produk lain dari katalog. Isi "produk" dengan kodenya (paling banyak {DETAILS}).
-- "balas": "produk" wajib memuat semua produk yang disebut di balasan.
+- "balas": "produk" wajib memuat semua produk yang disebut di balasan. Kode seperti P12 tidak boleh tertulis di "balasan".
 - "abaikan": pesannya tidak perlu dijawab, misalnya hanya stiker.
 - "oper": tim yang menjawab. "alasan" menjelaskan sebabnya untuk tim."#, app = c.app)
 }

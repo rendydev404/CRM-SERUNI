@@ -151,6 +151,9 @@ pub fn check(reply: &str, about: &[&Product], asked: &str, orders: &[i64]) -> Ve
     if t.split_whitespace().any(|w| (w.contains("http") || w.contains("www.") || w.contains(".com") || w.contains(".id/")) && !about.iter().any(|p| !p.url.is_empty() && w.contains(&p.url.to_lowercase()))) {
         bad.push("Tautan hanya boleh tautan produk dari data.".into());
     }
+    if t.split(|c: char| !c.is_alphanumeric()).any(|w| w.strip_prefix('p').is_some_and(|n| !n.is_empty() && n.len() <= 4 && n.bytes().all(|b| b.is_ascii_digit()))) {
+        bad.push("Kode seperti P12 hanya untuk `produk`. Di balasan tulis nama produknya.".into());
+    }
     if reply.chars().collect::<Vec<_>>().windows(9).any(|w| w.iter().all(char::is_ascii_digit)) {
         bad.push("Jangan menulis nomor panjang.".into());
     }
@@ -209,6 +212,11 @@ mod tests {
         assert_eq!(p("Seruni - Double Day Cream Next Level Glowing", 1, 1, "").unsafe_for(), (false, false));
         assert_eq!(p("Seruni - Powder Niacinamide 7%", 1, 1, "Alpha Arbutin tidak direkomendasikan untuk ibu hamil dan menyusui").unsafe_for(), (false, false));
         assert_eq!(check("Semua produk aman bunda🥰", &[], "bumil aman?", &[]).len(), 1);
+    }
+    #[test]
+    fn kode_katalog_tidak_bocor() {
+        assert!(!check("yang ingin dipastikan P86 atau P65 bunda?🥰", &[], "", &[]).is_empty());
+        assert!(check("Paket 4 pcs dan niacinamide 7% ya bunda🥰", &[], "", &[]).is_empty());
     }
     #[test]
     fn aman_harus_menyebut_produk() {
