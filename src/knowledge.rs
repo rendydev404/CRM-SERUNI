@@ -13,6 +13,8 @@ const EVERY: Duration = Duration::from_secs(60);
 const RECHECK: Duration = Duration::from_secs(3600);
 /// ChatGerCep memotong dokumen sekitar 900 huruf dan hanya membaca potongan yang cocok, jadi tiap potongan menyebut nama produknya.
 const PIECE: usize = 760;
+/// ChatGerCep menerima paling banyak 60 permintaan per detik, dan penyalin chat memakai jatah yang sama.
+const PACE: Duration = Duration::from_millis(60);
 
 /// Peran dan batasnya. Fakta tidak ditulis di sini, supaya selalu mengikuti data terbaru. Paling panjang 5.000 huruf.
 pub const ROLE: &str = "Kamu CS WhatsApp Seruni Official, toko skincare, bodycare, lip, dan parfum Seruni. Balas seperti admin Seruni di nomor ini: akrab, sopan, singkat, panggil customer \"kak\".
@@ -178,10 +180,12 @@ pub async fn sync(st: &AppState, c: &ChatGercep) -> anyhow::Result<usize> {
         if old.is_some_and(|s| s.1 == d.hash()) {
             continue;
         }
+        tokio::time::sleep(PACE).await;
         let id = if std::mem::take(&mut empty) { add_first(st, c, d).await? } else { cg::add_document(&st.http, c, &d.title, &d.text).await.map_err(lost)? };
         keep(&d.key, &id, &d.hash()).await?;
         // Yang lama dihapus setelah penggantinya ada, jadi AI tidak pernah kehilangan produknya.
         if let Some((id, _)) = old {
+            tokio::time::sleep(PACE).await;
             cg::delete_document(&st.http, c, id).await.map_err(lost)?;
         }
         sent += 1;
@@ -191,6 +195,7 @@ pub async fn sync(st: &AppState, c: &ChatGercep) -> anyhow::Result<usize> {
     let gone = saved.iter().filter(|(k, _)| !alive.contains(k.as_str()) && (alive.contains("daftar") || k.starts_with("aturan:")));
     for (key, (id, _)) in gone {
         if there.contains(id) {
+            tokio::time::sleep(PACE).await;
             cg::delete_document(&st.http, c, id).await.map_err(lost)?;
         }
         sqlx::query("delete from wa_knowledge where key = $1").bind(key).execute(&st.db).await?;
