@@ -140,7 +140,8 @@ fn read(m: &Value, buyer: &str) -> Option<Message> {
         "voucher" => "[Voucher]".into(),
         _ => "[Pesan khusus Shopee]".into(),
     };
+    let media = match kind.as_str() { "image" => m["content"]["url"].as_str(), "image_with_text" => m["content"]["image_url"].as_str(), _ => None }.filter(|u| u.starts_with("http")).map(String::from);
     // Balasan otomatis Shopee ("di luar jam operasional", FAQ, voucher sambutan) dikirim atas nama toko oleh "server".
     let from = if id(&m["from_id"]) == buyer { From::Buyer } else if m["source"] == "server" { From::System } else { From::Shop };
-    Some(Message { id: id(&m["message_id"]), from, item_id: Some(id(&m["content"]["item_id"])).filter(|i| kind == "item" && !i.is_empty()), text, kind, at: DateTime::from_timestamp(m["created_timestamp"].as_i64()?, 0)? }).filter(|m| !m.id.is_empty() && !m.text.is_empty())
+    Some(Message { id: id(&m["message_id"]), from, item_id: Some(id(&m["content"]["item_id"])).filter(|i| kind == "item" && !i.is_empty()), media, text, kind, at: DateTime::from_timestamp(m["created_timestamp"].as_i64()?, 0)? }).filter(|m| !m.id.is_empty() && !m.text.is_empty())
 }

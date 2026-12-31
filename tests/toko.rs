@@ -17,6 +17,8 @@ struct World {
     strict: bool,
     down: bool,
     calls: usize,
+    /// Hasil baca foto, berurutan. Kosong: AI gagal membaca.
+    photos: VecDeque<Value>,
     /// Dijalankan saat AI ditanya: mengubah harga atau menyelipkan balasan admin.
     during: Option<fn(&mut World)>,
 }
@@ -32,7 +34,11 @@ async fn conversations(State(w): State<W>) -> Json<Value> {
 }
 async fn messages(State(w): State<W>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
     let id: u64 = q["conversation_id"].parse().unwrap();
-    let list: Vec<Value> = w.lock().unwrap().messages.iter().filter(|m| m.0 == id).map(|m| json!({"message_id": m.1.to_string(), "from_id": if m.2 { id + 9000 } else { 1 }, "message_type": "text", "source": m.3, "content": {"text": m.4}, "created_timestamp": m.5})).collect();
+    let list: Vec<Value> = w.lock().unwrap().messages.iter().filter(|m| m.0 == id).map(|m| {
+        // Teks berupa alamat berarti pesan foto.
+        let photo = m.4.starts_with("http");
+        json!({"message_id": m.1.to_string(), "from_id": if m.2 { id + 9000 } else { 1 }, "message_type": if photo { "image" } else { "text" }, "source": m.3, "content": if photo { json!({"url": m.4}) } else { json!({"text": m.4}) }, "created_timestamp": m.5})
+    }).collect();
     Json(json!({"error": "", "response": {"messages": list}}))
 }
 async fn send(State(w): State<W>, Json(b): Json<Value>) -> Json<Value> {
@@ -57,6 +63,11 @@ async fn ai(State(w): State<W>, headers: HeaderMap, Json(b): Json<Value>) -> Jso
     w.calls += 1;
     if w.down { return Json(json!({"error": {"message": "locked"}})); }
     let system = b["messages"][0]["content"].as_str().unwrap();
+    if let Some(parts) = b["messages"][1]["content"].as_array() {
+        assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,Zm90bw==");
+        let content = w.photos.pop_front().map(|p| p.to_string()).unwrap_or_default();
+        return Json(json!({"choices": [{"message": {"content": content}}]}));
+    }
     let answer = if system.contains("pemeriksa balasan") {
         json!({"benar": !w.strict, "masalah": "Tidak ada di data."})
     } else {
@@ -70,6 +81,7 @@ async fn setup(pool: &PgPool, mode: &str) -> (AppState, W) {
     let w: W = Arc::new(Mutex::new(World { price: 57_203, ..Default::default() }));
     let app = Router::new().route("/api/v2/sellerchat/get_conversation_list", get(conversations)).route("/api/v2/sellerchat/get_message", get(messages)).route("/api/v2/sellerchat/send_message", post(send))
         .route("/api/v2/product/get_item_list", get(item_list)).route("/api/v2/product/get_item_base_info", get(items)).route("/v1/chat/completions", post(ai))
+        .route("/foto", get(|| async { ([("content-type", "image/png")], "foto") }))
         .route("/customer_service/202309/conversations", get(|| async { Json(json!({"code": 105005, "message": "Access denied"})) })).with_state(w.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
@@ -189,6 +201,12 @@ async fn ai_gangguan_tidak_dicecar(pool: PgPool) {
     for _ in 0..3 { round(&st, &mut m).await.unwrap(); }
     assert_eq!(w.lock().unwrap().calls, 1);
     assert!(st.market.lock().unwrap().as_ref().unwrap().1["shopee"].contains("AI belum bisa menjawab"));
+    // Yang sudah menunggu lebih dari 5 menit dioper ke tim, dan pembelinya dikabari. Tanpa bertanya ke AI lagi.
+    w.lock().unwrap().messages.push((2, 200, true, "android", "halo?".into(), NOW() - 400));
+    for _ in 0..2 { round(&st, &mut m).await.unwrap(); }
+    { let w = w.lock().unwrap(); assert_eq!((w.calls, w.sent.clone()), (1, vec![ACK.to_string()])); }
+    assert_eq!(sqlx::query_scalar::<_, String>("select handoff from shop_chats where handoff is not null").fetch_all(&pool).await.unwrap(), ["AI sedang tidak bisa dipakai"]);
+    w.lock().unwrap().sent.clear();
     // Pulih: chat yang tadi tetap dijawab, sekali.
     { let mut w = w.lock().unwrap(); w.down = false; w.answers = [says("ready ya bunda🥰", &["P1"])].into(); }
     round(&st, &mut Memory::default()).await.unwrap();
@@ -231,4 +249,33 @@ async fn konteks_bersih_dan_belajar_dari_admin(pool: PgPool) {
     assert_eq!(c.question, "serum dark spot kapan dipakai?");
     assert_eq!(c.history.iter().map(|h| h.text.as_str()).collect::<Vec<_>>(), ["pertanyaan lama belum dibalas"]);
     assert_eq!(c.examples, [("serum dark spot dipakai kapan kak".to_string(), "malam hari saja ya bunda🥰".to_string())]);
+}
+
+#[sqlx::test]
+async fn foto_dibaca_sekali_lalu_dipakai(pool: PgPool) {
+    let (st, w) = setup(&pool, "auto").await;
+    let url = format!("{}/foto", st.cfg.market.as_ref().unwrap().shopee.as_ref().unwrap().base);
+    let mut m = Memory::default();
+    // Foto wajah: isinya masuk ke pertanyaan. "kemerahan" di keterangannya bukan keluhan yang diketik pembeli.
+    buyer(&w, 1, 100, &url);
+    buyer(&w, 1, 101, "cocoknya apa kak?");
+    { let mut w = w.lock().unwrap(); w.photos = [json!({"jenis": "wajah", "terlihat": "Bekas jerawat di pipi.", "kondisi": ["kusam", "kemerahan ringan"], "jerawat_aktif": "tidak ada", "jelas": true, "perlu_tim": ""})].into(); w.answers = [says("bisa pakai yang ini ya bunda🥰", &["P1"])].into(); }
+    round(&st, &mut m).await.unwrap();
+    assert_eq!(w.lock().unwrap().sent, ["bisa pakai yang ini ya bunda🥰"]);
+    assert!(w.lock().unwrap().asked[0].contains("[Foto wajah: Bekas jerawat di pipi. Kondisi: kusam, kemerahan ringan. Jerawat aktif: tidak ada.]\ncocoknya apa kak?"));
+    // Pesan berikutnya tidak membaca foto yang sama lagi, tetapi isinya tetap diingat.
+    sqlx::query("update shop_messages set at = at - interval '2 minutes'").execute(&pool).await.unwrap();
+    buyer(&w, 1, 102, "yang tadi berapa?");
+    w.lock().unwrap().answers = [says("Rp57.203 ya bunda🥰", &["P1"])].into();
+    round(&st, &mut m).await.unwrap();
+    assert!(w.lock().unwrap().asked[1].contains("Bekas jerawat di pipi") && w.lock().unwrap().sent.len() == 2);
+    // Barang rusak dan foto yang gagal dibaca: tim, pembeli dikabari.
+    buyer(&w, 2, 200, &url);
+    { let mut w = w.lock().unwrap(); w.photos = [json!({"jenis": "produk", "terlihat": "Botol pecah.", "perlu_tim": "barang pecah"})].into(); w.answers = [says("baik bunda🥰", &[])].into(); }
+    round(&st, &mut m).await.unwrap();
+    buyer(&w, 3, 300, &url);
+    round(&st, &mut m).await.unwrap();
+    let why: Vec<String> = sqlx::query_scalar("select handoff from shop_chats where handoff is not null order by id").fetch_all(&pool).await.unwrap();
+    assert_eq!(why, ["Foto pembeli: barang pecah", "Pembeli mengirim video, atau foto yang tidak bisa dibaca"]);
+    assert_eq!(w.lock().unwrap().sent[2..], [ACK, ACK]);
 }

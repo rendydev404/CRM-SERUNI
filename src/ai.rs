@@ -1,5 +1,6 @@
 //! Klien AI yang kompatibel dengan OpenAI (9Router). Model dicoba berurutan: akun di balik 9Router kadang terkunci bergantian.
 use crate::config::Ai;
+use base64::Engine;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -14,6 +15,14 @@ pub struct Answer {
 pub async fn ask(http: &reqwest::Client, ai: &Ai, system: &str, turns: &[(&str, String)]) -> Result<Answer, String> {
     let mut messages = vec![json!({"role": "system", "content": system})];
     messages.extend(turns.iter().map(|(role, text)| json!({"role": role, "content": text})));
+    complete(http, ai, messages).await
+}
+/// Seperti `ask`, tentang satu gambar.
+pub async fn ask_image(http: &reqwest::Client, ai: &Ai, system: &str, text: &str, mime: &str, image: &[u8]) -> Result<Answer, String> {
+    let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(image));
+    complete(http, ai, vec![json!({"role": "system", "content": system}), json!({"role": "user", "content": [{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": url}}]})]).await
+}
+async fn complete(http: &reqwest::Client, ai: &Ai, messages: Vec<Value>) -> Result<Answer, String> {
     let mut why = "Model AI belum diatur.".to_string();
     for model in &ai.models {
         let body = json!({"model": model, "messages": messages, "temperature": 0.3, "max_tokens": 2500, "stream": false, "response_format": {"type": "json_object"}});

@@ -6,6 +6,7 @@ pub mod guard;
 pub mod shopee;
 pub mod sync;
 pub mod tiktok;
+pub mod vision;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
@@ -59,6 +60,8 @@ pub struct Message {
     pub kind: String,
     pub text: String,
     pub item_id: Option<String>,
+    /// Alamat foto.
+    pub media: Option<String>,
     pub at: DateTime<Utc>,
 }
 

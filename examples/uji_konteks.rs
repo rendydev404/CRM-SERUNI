@@ -1,7 +1,7 @@
 //! Menguji pemahaman konteks AI chat toko: percakapan lama dipotong tepat sebelum balasan admin, AI diminta membalas, lalu dinilai terhadap balasan aslinya.
 //! Tidak ada yang dikirim ke pembeli. Butuh tabel `uji_konteks (chat_id, until, reply)` di database uji.
 //!   DATABASE_URL=… AI_URL=… AI_KEY=… cargo run --example uji_konteks > hasil.json
-use crm::{ai, config::Config, market::{brain::{self, Outcome}, sync::{Target, context}}, state::AppState};
+use crm::{ai, config::Config, market::{brain::{self, Outcome}, sync::{Target, context, look}}, state::AppState};
 use futures_util::{StreamExt, stream};
 use serde_json::json;
 
@@ -20,10 +20,12 @@ async fn main() -> anyhow::Result<()> {
         let (st, cfg) = (&st, &cfg);
         async move {
             let t: Target = sqlx::query_as("select id, channel, shop_id, remote_id, buyer_id, name from shop_chats where id = $1").bind(chat).fetch_one(&st.db).await.unwrap();
+            let alarm = look(&st.db, &st.http, cfg, chat, "", Some(until)).await.unwrap();
             let (c, _) = context(&st.db, &t, Some(until)).await.unwrap();
             let talk: String = c.history.iter().rev().take(14).rev().map(|h| format!("{}: {}\n", h.by, h.text)).collect::<String>() + &format!("customer: {}", c.question);
             let d = match brain::decide(&st.http, cfg, &c).await { Ok(d) => d, Err(e) => return json!({"chat": chat, "galat": e}) };
-            let (kind, text) = match &d.outcome { Outcome::Reply(t) => ("balas", t.clone()), Outcome::Human(w) => ("oper", w.clone()), Outcome::Ignore => ("abaikan", String::new()) };
+            let (kind, text) = match &d.outcome {
+                _ if alarm.is_some() => ("oper", format!("Foto pembeli: {}", alarm.unwrap_or_default())), Outcome::Reply(t) => ("balas", t.clone()), Outcome::Human(w) => ("oper", w.clone()), Outcome::Ignore => ("abaikan", String::new()) };
             let score = if kind == "balas" { ai::ask(&st.http, cfg, JUDGE, &[("user", format!("PERCAKAPAN\n{talk}\n\nBALASAN ASLI\n{reply}\n\nBALASAN UJI\n{text}"))]).await.map(|a| a.json).unwrap_or_default() } else { json!(null) };
             json!({"chat": chat, "sampai": until, "obrolan": talk, "admin": reply, "aksi": kind, "ai": text, "ms": d.ms, "token": d.tokens, "nilai": score})
         }

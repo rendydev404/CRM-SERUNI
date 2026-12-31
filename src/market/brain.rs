@@ -1,5 +1,6 @@
 //! Menyusun balasan chat toko. AI hanya mengusulkan; yang menentukan boleh dikirim adalah `guard` dan pemeriksa kedua.
 use super::guard::{Product, about_nursing, about_pregnancy, check, needs_human, rupiah, vague_safety};
+use super::vision::typed;
 use crate::{ai, config::Ai};
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use serde_json::Value;
@@ -89,6 +90,7 @@ MEMAHAMI KONTEKS (paling penting)
 - Pembeli minta link atau "yang mana": sebut produk yang tadi disarankan beserta tautannya. Tautan ada di deskripsi produk; bila belum terbuka, pakai aksi "cari" dengan kodenya.
 - Obrolan bertanggal lama hanya latar. Keadaan seperti hamil, stok, dan kondisi kulit bisa sudah berubah.
 - Beberapa pesan beruntun adalah satu maksud: jawab sekaligus.
+- Foto pembeli sudah dibacakan untukmu dalam kurung siku, misalnya [Foto wajah: ...]. Perlakukan seperti kamu melihatnya sendiri: pakai kondisi dan jumlah jerawat yang terlihat, jangan ditanyakan lagi, lalu lanjutkan alurnya seperti admin. Sebut kondisinya dengan halus, jangan menilai penampilan, jangan mendiagnosis. Bila fotonya kurang jelas, minta foto yang lebih terang dan dekat. Foto produk atau tangkapan layar: kenali produknya lewat nama atau tulisannya, bila tidak yakin tanyakan.
 - Isi "paham" dulu sebelum menulis balasan.
 
 SUMBER JAWABAN, dari yang paling kuat: CATATAN TOKO, lalu JAWABAN ADMIN UNTUK PERTANYAAN SERUPA (tiru isi dan gayanya, tetapi keadaan pembelinya bisa beda), lalu deskripsi produk. Harga dan stok selalu dari KATALOG.
@@ -212,11 +214,11 @@ pub async fn decide(http: &reqwest::Client, ai: &Ai, c: &Context) -> Result<Deci
     let mut d = Decision { outcome: Outcome::Ignore, about: vec![], model: String::new(), ms: 0, tokens: 0 };
     let human = |mut d: Decision, why: &str| { d.outcome = Outcome::Human(why.chars().take(200).collect()); d.ms = started.elapsed().as_millis() as i32; Ok(d) };
     // Yang jelas urusan orang tidak pernah sampai ke AI.
-    if let Some(why) = needs_human(&c.question) {
+    if let Some(why) = needs_human(&typed(&c.question)) {
         return human(d, why);
     }
     if c.photo {
-        return human(d, "Pembeli mengirim foto atau video");
+        return human(d, "Pembeli mengirim video, atau foto yang tidak bisa dibaca");
     }
     let (sys, brief) = (system(c), brief(c));
     let mut turns = vec![("user", brief.clone())];

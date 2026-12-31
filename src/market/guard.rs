@@ -94,18 +94,18 @@ fn shopping(t: &str) -> bool {
 /// Urusan yang selalu ditangani orang. Hasilnya sebabnya.
 pub fn needs_human(text: &str) -> Option<&'static str> {
     let t = text.to_lowercase();
-    // "jangan sampai salah kirim ya" adalah pesan titipan, bukan komplain. "skin barrier rusak" dan "cream dokter" adalah obrolan kulit.
+    // "jangan sampai salah kirim ya" adalah pesan titipan, bukan komplain. "skin barrier rusak" adalah obrolan kulit.
     let any = |words: &[&str]| words.iter().any(|w| t.match_indices(w).any(|(i, _)| {
         let before: Vec<&str> = t[..i].split(|c: char| !c.is_alphanumeric()).filter(|x| !x.is_empty()).rev().take(4).collect();
         let warned = before.iter().any(|x| x.starts_with("jang") || x.starts_with("jng") || *x == "jgn") && ["salah kirim", "rusak", "bocor", "pecah", "tumpah", "penyok", "kurang satu", "kurang 1", "barang kurang"].contains(w);
-        let skin = *w == "rusak" && before.first().is_some_and(|x| x.starts_with("barri") || x.starts_with("bari")) || *w == "dokter" && before.first().is_some_and(|x| ["cream", "krim", "skincare", "racikan", "produk"].contains(x));
+        let skin = *w == "rusak" && before.first().is_some_and(|x| x.starts_with("barri") || x.starts_with("bari"));
         !warned && !skin
     }));
     if any(&["refund", "retur", "komplain", "pengembalian", "kembalikan", "kembaliin", "salah kirim", "barang kurang", "kurang satu", "kurang 1", "rusak", "bocor", "pecah", "tumpah", "penyok", "segel", "tidak sesuai", "ga sesuai", "gak sesuai", "uang saya", "penipu", "lapor"]) {
         Some("Komplain atau pengembalian barang")
     } else if any(&["batalkan", "batalin", "dibatal", "cancel", "ganti alamat", "ubah alamat", "salah alamat", "tukar"]) {
         Some("Pembatalan atau perubahan pesanan")
-    } else if !shopping(&t) && any(&["gatal", "perih", "bengkak", "alergi", "iritasi", "melepuh", "bernanah", "breakout", "break out", "makin parah", "tambah parah", "makin banyak jerawat", "kemerahan", "terbakar", "panas di wajah", "dokter"]) {
+    } else if !shopping(&t) && any(&["gatal", "perih", "bengkak", "alergi", "iritasi", "melepuh", "bernanah", "breakout", "break out", "makin parah", "tambah parah", "makin banyak jerawat", "kemerahan", "terbakar", "panas di wajah"]) {
         Some("Reaksi kulit atau urusan medis")
     } else if any(&["mau bicara admin", "bicara dengan admin", "admin asli", "bukan bot", "ini bot", "ini robot"]) {
         Some("Minta dilayani orang")

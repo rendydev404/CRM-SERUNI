@@ -81,5 +81,5 @@ fn read(m: &Value) -> Option<Message> {
         "SHOP" | "CUSTOMER_SERVICE" => From::Shop,
         _ => From::System,
     };
-    Some(Message { id: id(&m["id"]), from, item_id: Some(id(&content["product_id"])).filter(|i| kind == "product_card" && !i.is_empty()), text, kind: if kind == "product_card" { "item".into() } else { kind }, at: DateTime::from_timestamp(m["create_time"].as_i64()?, 0)? }).filter(|m| !m.id.is_empty() && !m.text.is_empty())
+    Some(Message { id: id(&m["id"]), from, item_id: Some(id(&content["product_id"])).filter(|i| kind == "product_card" && !i.is_empty()), media: content["url"].as_str().filter(|u| kind == "image" && u.starts_with("http")).map(String::from), text, kind: if kind == "product_card" { "item".into() } else { kind }, at: DateTime::from_timestamp(m["create_time"].as_i64()?, 0)? }).filter(|m| !m.id.is_empty() && !m.text.is_empty())
 }
