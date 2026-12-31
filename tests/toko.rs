@@ -217,3 +217,18 @@ async fn deskripsi_tiktok_mengikuti_shopee(pool: PgPool) {
     save_items(&pool, 1, &[item("B", "Sabun Mandi", "Lain"), item("A", "Paket Hemat", "Lain")]).await.unwrap();
     assert_eq!(tiktok(&pool).await, (Some(String::new()), String::new()));
 }
+
+#[sqlx::test]
+async fn konteks_bersih_dan_belajar_dari_admin(pool: PgPool) {
+    use crm::market::sync::{Target, context};
+    sqlx::raw_sql("insert into shop_chats (channel, shop_id, remote_id, buyer_id, name, last_at) values ('shopee', 1, 'a', '1', 'satu', now()), ('shopee', 1, 'b', '2', 'dua', now());
+        insert into shop_messages (chat_id, remote_id, by, kind, text, at) select (select id from shop_chats where remote_id = c), r, b, k, t, now() - ago::interval from (values
+            ('a', '1', 'customer', 'text', 'serum dark spot dipakai kapan kak', '3 days'), ('a', '2', 'admin', 'text', 'malam hari saja ya bunda🥰', '2 days 23 hours'),
+            ('b', '1', 'customer', 'text', 'pertanyaan lama belum dibalas', '40 days'), ('b', '2', 'customer', 'bundle_message', '[Pesan khusus Shopee]', '2 minutes'),
+            ('b', '3', 'customer', 'text', 'serum dark spot kapan dipakai?', '1 minute'), ('b', '4', 'customer', 'faq_liveagent', '[Pesan khusus Shopee]', '30 seconds')) v (c, r, b, k, t, ago)").execute(&pool).await.unwrap();
+    let t: Target = sqlx::query_as("select id, channel, shop_id, remote_id, buyer_id, name from shop_chats where remote_id = 'b'").fetch_one(&pool).await.unwrap();
+    let (c, _) = context(&pool, &t, None).await.unwrap();
+    assert_eq!(c.question, "serum dark spot kapan dipakai?");
+    assert_eq!(c.history.iter().map(|h| h.text.as_str()).collect::<Vec<_>>(), ["pertanyaan lama belum dibalas"]);
+    assert_eq!(c.examples, [("serum dark spot dipakai kapan kak".to_string(), "malam hari saja ya bunda🥰".to_string())]);
+}

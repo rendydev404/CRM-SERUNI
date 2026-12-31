@@ -188,27 +188,61 @@ pub async fn mode(db: &PgPool, channel: &str) -> sqlx::Result<String> {
 }
 
 /// Semua yang perlu diketahui AI tentang chat ini. Id = pesan pembeli terakhir yang belum dijawab.
-pub async fn context(db: &PgPool, t: &Target) -> sqlx::Result<(Context, i64)> {
-    type Row = (i64, String, String, String, Option<String>);
-    let mut rows: Vec<Row> = sqlx::query_as("select id, by, kind, text, item_id from shop_messages where chat_id = $1 order by at desc, id desc limit 24").bind(t.id).fetch_all(db).await?;
+/// `until`: percakapan dibaca sampai saat itu saja, untuk menguji ulang percakapan lama.
+pub async fn context(db: &PgPool, t: &Target, until: Option<DateTime<Utc>>) -> sqlx::Result<(Context, i64)> {
+    type Row = (i64, String, String, String, Option<String>, DateTime<Utc>);
+    let mut rows: Vec<Row> = sqlx::query_as("select id, by, kind, text, item_id, at from shop_messages where chat_id = $1 and at <= coalesce($2, 'infinity') order by at desc, id desc limit 90").bind(t.id).bind(until).fetch_all(db).await?;
     rows.reverse();
-    // Belum dijawab: pesan pembeli sejak balasan toko terakhir.
+    let last = rows.iter().rfind(|r| r.1 == "customer").map_or(0, |r| r.0);
+    // Tombol dan kartu Shopee tanpa isi hanya menghabiskan ingatan.
+    rows.retain(|r| !r.3.starts_with("[Pesan khusus") && !(r.1 == "system" && r.3.starts_with('[')));
+    // Belum dijawab: pesan pembeli sejak balasan toko terakhir. Yang sudah lewat sehari dari pesan terbarunya hanya jadi riwayat.
+    let newest = rows.last().map(|r| r.5).unwrap_or_default();
     let from = rows.iter().rposition(|r| r.1 == "ai" || r.1 == "admin").map_or(0, |i| i + 1);
+    let from = from + rows[from..].iter().take_while(|r| newest - r.5 > chrono::Duration::hours(24)).count();
     let open: Vec<&Row> = rows[from..].iter().filter(|r| r.1 == "customer").collect();
+    let question = open.iter().map(|r| r.3.as_str()).collect::<Vec<_>>().join("\n");
+    let before = rows[..from].iter().rev().filter(|r| r.1 == "customer").take(2).map(|r| r.3.as_str()).collect::<Vec<_>>().join(" ");
     let orders: Vec<(String, i64)> = sqlx::query_as("select to_char(o.ordered_at at time zone 'Asia/Jakarta', 'YYYY-MM-DD') || ', status ' || coalesce(o.status, 'tidak diketahui') || coalesce(', kurir ' || nullif(o.courier, ''), '') || coalesce(', resi ' || nullif(o.tracking, ''), '') || ': ' || coalesce(left(o.summary, 220), ''), o.total
         from orders o join customers c on c.id = o.customer_id where c.username = $1 and $2 = 'shopee' order by o.ordered_at desc, o.id desc limit 4").bind(&t.name).bind(&t.channel).fetch_all(db).await?;
     let c = Context {
-        question: open.iter().map(|r| r.3.as_str()).collect::<Vec<_>>().join("\n"),
+        examples: answered(db, t, &question, &before).await?,
+        asked_at: until.unwrap_or_else(Utc::now),
+        question,
         photo: open.iter().any(|r| r.2.starts_with("image") || r.2 == "video"),
         cards: rows.iter().filter_map(|r| r.4.clone()).collect(),
-        history: rows[..from].iter().map(|r| (r.1.clone(), r.3.clone())).collect(),
+        history: rows[..from].iter().map(|r| brain::Said { by: r.1.clone(), text: r.3.clone(), at: r.5 }).collect(),
         products: catalog(db, &t.channel).await?,
         orders,
         notes: notes(db).await?,
         app: if t.channel == "shopee" { "Shopee" } else { "TikTok Shop" },
     };
-    let last = open.last().map_or(0, |r| r.0);
     Ok((c, last))
+}
+/// Jawaban admin yang terbaru untuk pertanyaan serupa dari pembeli lain. Dari sini AI belajar gaya dan kebiasaan toko, tanpa perlu ditulis siapa pun.
+async fn answered(db: &PgPool, t: &Target, question: &str, before: &str) -> sqlx::Result<Vec<(String, String)>> {
+    let mut words = brain::words(question);
+    if words.len() < 2 {
+        words.extend(brain::words(before));
+    }
+    words.truncate(24);
+    if words.is_empty() {
+        return Ok(vec![]);
+    }
+    sqlx::query_as("with asked as materialized (
+            select m.id, m.chat_id, m.at, m.text, ts_rank(to_tsvector('simple', m.text), to_tsquery('simple', $1), 1) as near from (
+                select id, chat_id, at, text from shop_messages where by = 'customer' and kind = 'text' and to_tsvector('simple', text) @@ to_tsquery('simple', $1) and chat_id <> $2 order by id desc limit 1500) m
+            order by near desc, m.id desc limit 40),
+        pairs as (
+            select a.near, a.id, a.text, r.text as reply from asked a cross join lateral (
+                select string_agg(x.text, ' / ' order by x.at, x.id) as text from (
+                    select s.text, s.at, s.id from shop_messages s where s.chat_id = a.chat_id and s.by = 'admin' and s.kind in ('text', 'item') and s.at >= a.at
+                        and s.at < coalesce((select min(n.at) from shop_messages n where n.chat_id = a.chat_id and n.by = 'customer' and n.at > (select min(f.at) from shop_messages f where f.chat_id = a.chat_id and f.by = 'admin' and f.at >= a.at)), 'infinity')
+                        and s.at < a.at + interval '2 days' order by s.at, s.id limit 4) x) r
+            where r.text is not null and r.text not like '%ada yang bisa kami bantu%'),
+        best as (select distinct on (left(reply, 60)) near, id, text, reply from pairs order by left(reply, 60), near desc, id desc)
+        select regexp_replace(left(text, 240), '[0-9]{6,}', '…', 'g'), regexp_replace(left(reply, 600), '[0-9]{6,}', '…', 'g') from best order by near desc, id desc limit 7")
+        .bind(words.join(" | ")).bind(t.id).fetch_all(db).await
 }
 
 struct Log<'a> {
@@ -244,9 +278,12 @@ async fn fresh(st: &AppState, c: &Client<'_>, shop: &Shop, ctx: &mut Context, id
 }
 
 async fn answer(st: &AppState, ai: &Ai, c: &Client<'_>, shop: &Shop, t: &Target, auto: bool) -> anyhow::Result<()> {
-    let (mut ctx, question) = context(&st.db, t).await?;
+    let (mut ctx, question) = context(&st.db, t, None).await?;
     if question == 0 {
         return Ok(());
+    }
+    if ctx.question.is_empty() {
+        return Ok(log(&st.db, t.id, question, Log { action: "stale", text: "", reason: "Hanya tombol Shopee", remote: None }, None).await?);
     }
     let sent: i64 = sqlx::query_scalar("select count(*) from ai_replies where chat_id = $1 and action = 'sent' and created_at > now() - interval '1 day'").bind(t.id).fetch_one(&st.db).await?;
     let cards = ctx.cards.clone();

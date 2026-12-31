@@ -16,7 +16,7 @@ pub async fn ask(http: &reqwest::Client, ai: &Ai, system: &str, turns: &[(&str, 
     messages.extend(turns.iter().map(|(role, text)| json!({"role": role, "content": text})));
     let mut why = "Model AI belum diatur.".to_string();
     for model in &ai.models {
-        let body = json!({"model": model, "messages": messages, "temperature": 0.3, "max_tokens": 1200, "stream": false, "response_format": {"type": "json_object"}});
+        let body = json!({"model": model, "messages": messages, "temperature": 0.3, "max_tokens": 2500, "stream": false, "response_format": {"type": "json_object"}});
         let sent = http.post(format!("{}/chat/completions", ai.base)).bearer_auth(&ai.key).timeout(Duration::from_secs(60)).json(&body).send().await;
         let Ok(res) = sent else {
             why = "AI tidak menjawab.".into();

@@ -85,15 +85,27 @@ pub fn vague_safety(reply: &str, asked: &str, named: bool) -> Option<String> {
     has_word(&t, &["aman", "boleh", "bisa", "cocok"]).then(|| "Untuk ibu hamil atau menyusui jangan bilang aman secara umum, karena ada produk sejenis yang dilarang. Sebut nama produk pastinya dan isi `produk`, atau tanyakan produk mana yang dimaksud.".into())
 }
 
+/// "kulit sensitif gampang kemerahan cocoknya apa?" dari calon pembeli, bukan keluhan setelah memakai.
+fn shopping(t: &str) -> bool {
+    let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
+    has(&["sensitif", "gampang", "mudah", "rekomendasi", "cocok", "aman", "bingung"]) && !has(&["pakai", "pake", "makek", "habis", "abis", "setelah", "jadi ", "jd ", "malah", "makin", "tambah", "sekarang"])
+}
+
 /// Urusan yang selalu ditangani orang. Hasilnya sebabnya.
 pub fn needs_human(text: &str) -> Option<&'static str> {
     let t = text.to_lowercase();
-    let any = |words: &[&str]| words.iter().any(|w| t.contains(w));
+    // "jangan sampai salah kirim ya" adalah pesan titipan, bukan komplain. "skin barrier rusak" dan "cream dokter" adalah obrolan kulit.
+    let any = |words: &[&str]| words.iter().any(|w| t.match_indices(w).any(|(i, _)| {
+        let before: Vec<&str> = t[..i].split(|c: char| !c.is_alphanumeric()).filter(|x| !x.is_empty()).rev().take(4).collect();
+        let warned = before.iter().any(|x| x.starts_with("jang") || x.starts_with("jng") || *x == "jgn") && ["salah kirim", "rusak", "bocor", "pecah", "tumpah", "penyok", "kurang satu", "kurang 1", "barang kurang"].contains(w);
+        let skin = *w == "rusak" && before.first().is_some_and(|x| x.starts_with("barri") || x.starts_with("bari")) || *w == "dokter" && before.first().is_some_and(|x| ["cream", "krim", "skincare", "racikan", "produk"].contains(x));
+        !warned && !skin
+    }));
     if any(&["refund", "retur", "komplain", "pengembalian", "kembalikan", "kembaliin", "salah kirim", "barang kurang", "kurang satu", "kurang 1", "rusak", "bocor", "pecah", "tumpah", "penyok", "segel", "tidak sesuai", "ga sesuai", "gak sesuai", "uang saya", "penipu", "lapor"]) {
         Some("Komplain atau pengembalian barang")
     } else if any(&["batalkan", "batalin", "dibatal", "cancel", "ganti alamat", "ubah alamat", "salah alamat", "tukar"]) {
         Some("Pembatalan atau perubahan pesanan")
-    } else if any(&["gatal", "perih", "bengkak", "alergi", "iritasi", "melepuh", "bernanah", "breakout", "break out", "makin parah", "tambah parah", "makin banyak jerawat", "kemerahan", "terbakar", "panas di wajah", "dokter"]) {
+    } else if !shopping(&t) && any(&["gatal", "perih", "bengkak", "alergi", "iritasi", "melepuh", "bernanah", "breakout", "break out", "makin parah", "tambah parah", "makin banyak jerawat", "kemerahan", "terbakar", "panas di wajah", "dokter"]) {
         Some("Reaksi kulit atau urusan medis")
     } else if any(&["mau bicara admin", "bicara dengan admin", "admin asli", "bukan bot", "ini bot", "ini robot"]) {
         Some("Minta dilayani orang")
@@ -154,7 +166,9 @@ pub fn check(reply: &str, about: &[&Product], asked: &str, orders: &[i64]) -> Ve
     if t.split(|c: char| !c.is_alphanumeric()).any(|w| w.strip_prefix('p').is_some_and(|n| !n.is_empty() && n.len() <= 4 && n.bytes().all(|b| b.is_ascii_digit()))) {
         bad.push("Kode seperti P12 hanya untuk `produk`. Di balasan tulis nama produknya.".into());
     }
-    if reply.chars().collect::<Vec<_>>().windows(9).any(|w| w.iter().all(char::is_ascii_digit)) {
+    // Tautan produk memang memuat nomor panjang, dan sudah diperiksa di atas.
+    let plain = reply.split_whitespace().filter(|w| !w.contains("http")).collect::<Vec<_>>().join(" ");
+    if plain.chars().collect::<Vec<_>>().windows(9).any(|w| w.iter().all(char::is_ascii_digit)) {
         bad.push("Jangan menulis nomor panjang.".into());
     }
     if ["menyembuhkan", "sembuh total", "dijamin", "pasti hilang", "pasti cerah", "pasti putih", "permanen", "100%", "tanpa efek samping", "instan", "obat jerawat", "sebagai ai", "saya ai", "language model", "system prompt"].iter().any(|w| t.contains(w)) {
@@ -240,10 +254,13 @@ mod tests {
             assert!(!check(s, &[], "", &[]).is_empty(), "{s}");
         }
         assert!(check("Boleh bunda, dipakai pagi dan malam ya🥰", &[], "", &[]).is_empty());
+        let day = Product { url: "https://shopee.co.id/product/123456789/22943865153".into(), stock: 1, ..p("Day Cream", 1, 1, "") };
+        assert!(check("berikut ya bunda🥰 https://shopee.co.id/product/123456789/22943865153", &[&day], "", &[]).is_empty());
+        assert!(!check("berikut ya bunda🥰 https://shopee.co.id/product/1/999999999", &[&day], "", &[]).is_empty());
     }
     #[test]
     fn dioper_ke_orang() {
-        for (s, yes) in [("botolnya bocor kak", true), ("mau refund", true), ("muka aku jadi gatal", true), ("bisa batalin pesanan?", true), ("ready kak?", false), ("cocok untuk kulit kering?", false)] {
+        for (s, yes) in [("botolnya bocor kak", true), ("mau refund", true), ("muka aku jadi gatal", true), ("bisa batalin pesanan?", true), ("ready kak?", false), ("cocok untuk kulit kering?", false), ("tlong jngan sampe salah kirim barang ya", false), ("skin barrier rusak pakai apa?", false), ("saya pakai cream dokter", false), ("kok salah kirim sih", true), ("bingung mau pesan yang mana, wajah saya sensitif dan gampang kemerahan", false), ("kulit sensitif, habis pakai ini kemerahan", true)] {
             assert_eq!(needs_human(s).is_some(), yes, "{s}");
         }
     }

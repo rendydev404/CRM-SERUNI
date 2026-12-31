@@ -127,7 +127,7 @@ impl Config {
             }),
             ai: opt("AI_URL").zip(opt("AI_KEY")).map(|(base, key)| Ai {
                 base: base.trim_end_matches('/').to_string(), key,
-                models: opt("AI_MODEL").unwrap_or_else(|| "ag/gemini-4-hydrogen,cx/gpt-5.6-luna".into()).split(',').map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect(),
+                models: opt("AI_MODEL").unwrap_or_else(|| "cx/gpt-5.6-luna,ag/gemini-4-hydrogen".into()).split(',').map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect(),
             }),
         })
     }
