@@ -222,7 +222,7 @@ function Thread({ id }: { id: number }) {
           </div>
           {d.chat.started && <Ai key={d.chat.id} chat={d.chat} off={!d.ai_on} />}
         </header>
-        <Talk lines={lines} more={d.more} busy={q.isPlaceholderData} onMore={() => setLimit(limit + 100)} />
+        <Talk name={d.chat.name} lines={lines} more={d.more} busy={q.isPlaceholderData} onMore={() => setLimit(limit + 100)} />
         <Composer id={id} until={d.reply_until} replied={d.replied} ai={!d.ai_on ? 'off' : d.chat.ai_silent ? 'silent' : d.chat.ai} busy={reply.isPending} send={(text, failed) => reply.mutate(text, { onError: failed })} />
       </section>
       <Buyer name={d.chat.name} from={`+${d.chat.phone.replace(/^\+/, '')}`} customer={c} />

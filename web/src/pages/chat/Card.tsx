@@ -1,14 +1,16 @@
 import { Bot, ImageOff, PackageCheck, ReceiptText, TicketPercent, Truck } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, use, useState } from 'react'
 import type { CardProduct } from '@/api/types/CardProduct'
 import type { ShopCard } from '@/api/types/ShopCard'
 import { angka, rp } from '@/lib/format'
 import { cx } from '@/ui'
+import { View } from './Viewer'
 
 const ORDER: Record<string, string> = { unpaid: 'Belum dibayar', paid: 'Sudah dibayar', packed: 'Dikemas', shipped: 'Dikirim', delivered: 'Sampai', completed: 'Selesai', cancelled: 'Dibatalkan', refund: 'Dana dikembalikan' }
 
-/** Gambar dari server Shopee atau TikTok. Diambil hanya saat terlihat, dan sebagian alamatnya kedaluwarsa. */
-export function Picture({ src, alt, className, open }: { src: string; alt: string; className: string; open?: boolean }) {
+/** Gambar dari server Shopee, TikTok, atau SendWia. Diambil hanya saat terlihat, dan sebagian alamatnya kedaluwarsa. `open`: bisa dibuka memenuhi layar, dengan `caption` di bawahnya. */
+export function Picture({ src, alt, className, open, caption }: { src: string; alt: string; className: string; open?: boolean; caption?: string }) {
+  const view = use(View)
   const [lost, setLost] = useState(false)
   if (!src || lost)
     return (
@@ -19,9 +21,9 @@ export function Picture({ src, alt, className, open }: { src: string; alt: strin
     )
   const img = <img src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setLost(true)} className={className} />
   return open ? (
-    <a href={src} target="_blank" rel="noopener noreferrer" aria-label="Buka foto ukuran penuh" className="block w-fit">
+    <button type="button" data-photo={src} data-caption={caption} aria-label="Perbesar foto" onClick={(e) => view(e.currentTarget)} className="block w-fit cursor-zoom-in">
       {img}
-    </a>
+    </button>
   ) : (
     img
   )
@@ -100,7 +102,7 @@ export function cardBody(card: ShopCard, seen: string | null): ReactNode {
     case 'photo':
       return (
         <div className="grid gap-1.5">
-          <Picture open src={card.url ?? ''} alt={seen ?? 'Foto di chat'} className="max-h-72 rounded-lg" />
+          <Picture open src={card.url ?? ''} caption={card.text ?? undefined} alt={seen ?? 'Foto di chat'} className="max-h-72 rounded-lg" />
           {card.text && <p className="whitespace-pre-line [overflow-wrap:anywhere]">{card.text}</p>}
           {seen && <p className="max-w-80 text-[12.5px] text-muted">{seen.replace(/^\[Foto ([^:]*): /, 'Dibaca AI ($1): ').replace(/\]$/, '')}</p>}
         </div>

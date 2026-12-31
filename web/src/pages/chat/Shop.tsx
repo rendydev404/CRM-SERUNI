@@ -160,7 +160,7 @@ export function ShopThreadView({ id, every }: { id: number; every: number }) {
             </span>
           </p>
         )}
-        <Talk lines={lines} more={d.more} busy={q.isPlaceholderData} onMore={() => setLimit(limit + 100)} ai="AI Seruni" />
+        <Talk name={d.chat.name} lines={lines} more={d.more} busy={q.isPlaceholderData} onMore={() => setLimit(limit + 100)} ai="AI Seruni" />
         <WriteBox id={`toko${id}`} max={1000} busy={reply.isPending} suggest={d.draft} send={(text, failed) => reply.mutate(text, { onError: failed })}>
           Dikirim ke chat {name} atas nama toko Seruni.{d.mode === 'auto' && !d.chat.paused_until && ' AI berhenti 1 jam di chat ini setelah Anda membalas.'}
         </WriteBox>

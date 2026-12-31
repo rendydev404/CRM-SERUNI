@@ -62,7 +62,7 @@ export function mediaBody(m: WaMedia, text: string, words: (text: string) => Rea
   const [top, tight] = ((): [ReactNode, boolean] => {
     switch (m.kind) {
       case 'photo':
-        return [<Picture key="m" open src={m.url} alt={text || 'Foto di chat'} className="max-h-80 min-h-16 rounded-xl object-cover" />, true]
+        return [<Picture key="m" open src={m.url} caption={text.replace(/^↩ "[\s\S]*?"(\n|$)/, '')} alt={text || 'Foto di chat'} className="max-h-80 min-h-16 rounded-xl object-cover" />, true]
       case 'video':
         return [<video key="m" src={m.url} controls preload="metadata" className="max-h-80 w-72 max-w-full rounded-xl bg-(--softer)" />, true]
       case 'sticker':

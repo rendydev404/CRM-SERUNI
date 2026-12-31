@@ -1,11 +1,12 @@
 import { Link, type LinkProps } from '@tanstack/react-router'
 import { ArrowUp, Bot, Check, CheckCheck, CircleAlert, UserRound } from 'lucide-react'
-import { Fragment, type ReactNode, useState } from 'react'
+import { Fragment, type ReactNode, useRef, useState } from 'react'
 import type { ChatCustomer } from '@/api/types/ChatCustomer'
 import type { ChatMessage } from '@/api/types/ChatMessage'
 import { angka, isoDate, jam, rp, tgl, tglPendek, today } from '@/lib/format'
 import { Button, cx, Face } from '@/ui'
 import { mediaBody } from './Media'
+import { shots, View, Viewer } from './Viewer'
 
 export const WHO: Record<string, string> = { ai: 'AI', admin: 'Admin', crm: 'Pesan otomatis', system: 'Balasan bawaan toko' }
 export const LABEL: Record<string, string> = { ai: 'AI ChatGerCep', admin: 'Admin', crm: 'Pesan otomatis dari CRM', system: 'Balasan bawaan aplikasi' }
@@ -94,40 +95,49 @@ export const ChatRowsLoading = () => (
 const joined = (a: ChatMessage | undefined, b: ChatMessage | undefined) => !!a && !!b && a.by === b.by && a.template === b.template && isoDate(a.at) === isoDate(b.at) && Math.abs(Date.parse(b.at) - Date.parse(a.at)) < 600_000
 
 export type Line = { m: ChatMessage; body?: ReactNode; /** Pemberitahuan di tengah, bukan pesan siapa pun. */ note?: ReactNode; sending?: boolean }
-export function Talk({ lines, more, busy, onMore, ai }: { lines: Line[]; more: boolean; busy: boolean; onMore: () => void; ai?: string }) {
+export function Talk({ name, lines, more, busy, onMore, ai }: { name: string; lines: Line[]; more: boolean; busy: boolean; onMore: () => void; ai?: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [photo, setPhoto] = useState<{ list: ReturnType<typeof shots>; start: number } | null>(null)
+  const view = (el: HTMLElement) => {
+    const list = box.current ? shots(box.current) : []
+    setPhoto({ list, start: list.findIndex((s) => s.el === el) })
+  }
   return (
-    // column-reverse: selalu mulai dari pesan terbaru, dan posisi baca tidak melompat saat pesan lama dimuat.
-    <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto px-4 pt-4 pb-2 sm:px-6" tabIndex={0} role="log" aria-label="Isi percakapan">
-      <div className="mx-auto grid w-full max-w-[54rem]">
-        {more && (
-          <Button small className="mb-3 justify-self-center" busy={busy} onClick={onMore}>
-            Pesan sebelumnya
-          </Button>
-        )}
-        {lines.map((l, i) => {
-          const [prev, next] = [lines[i - 1], lines[i + 1]]
-          const day = isoDate(l.m.at)
-          return (
-            <Fragment key={`${l.m.by}${l.m.id}`}>
-              {(!prev || isoDate(prev.m.at) !== day) && (
-                <p className="my-4 flex items-center gap-3 text-[12px] font-semibold text-muted before:h-px before:flex-1 before:bg-(--line) after:h-px after:flex-1 after:bg-(--line)">{day === today() ? 'Hari ini' : tgl(day)}</p>
-              )}
-              {l.note ?? <Bubble {...l} ai={ai} first={!!prev?.note || !joined(prev?.m, l.m)} last={!!next?.note || !joined(l.m, next?.m)} />}
-            </Fragment>
-          )
-        })}
+    <View value={view}>
+      {/* column-reverse: selalu mulai dari pesan terbaru, dan posisi baca tidak melompat saat pesan lama dimuat. */}
+      <div ref={box} className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto px-4 pt-4 pb-2 sm:px-6" tabIndex={0} role="log" aria-label="Isi percakapan">
+        <div className="mx-auto grid w-full max-w-[54rem]">
+          {more && (
+            <Button small className="mb-3 justify-self-center" busy={busy} onClick={onMore}>
+              Pesan sebelumnya
+            </Button>
+          )}
+          {lines.map((l, i) => {
+            const [prev, next] = [lines[i - 1], lines[i + 1]]
+            const day = isoDate(l.m.at)
+            return (
+              <Fragment key={`${l.m.by}${l.m.id}`}>
+                {(!prev || isoDate(prev.m.at) !== day) && (
+                  <p className="my-4 flex items-center gap-3 text-[12px] font-semibold text-muted before:h-px before:flex-1 before:bg-(--line) after:h-px after:flex-1 after:bg-(--line)">{day === today() ? 'Hari ini' : tgl(day)}</p>
+                )}
+                {l.note ?? <Bubble {...l} name={name} ai={ai} first={!!prev?.note || !joined(prev?.m, l.m)} last={!!next?.note || !joined(l.m, next?.m)} />}
+              </Fragment>
+            )
+          })}
+        </div>
       </div>
-    </div>
+      {photo && <Viewer {...photo} onClose={() => setPhoto(null)} />}
+    </View>
   )
 }
 
 /** `ai`: sebutan untuk AI yang menjawab di sini. `first` dan `last`: letaknya di kelompok pesan beruntun. */
-function Bubble({ m, sending, ai, body, first, last }: Line & { ai?: string; first: boolean; last: boolean }) {
+function Bubble({ m, name, sending, ai, body, first, last }: Line & { name: string; ai?: string; first: boolean; last: boolean }) {
   const mine = m.by !== 'customer'
   const admin = m.by === 'admin'
   const Icon = admin ? UserRound : m.by === 'ai' && !m.template ? Bot : null
   return (
-    <div className={cx('max-w-[86%] sm:max-w-[74%]', mine ? 'justify-self-end' : 'justify-self-start', first ? 'mt-3' : 'mt-0.5')} title={last ? undefined : jam(m.at)}>
+    <div data-who={mine ? LABEL[m.by] : name} data-at={m.at} className={cx('max-w-[86%] sm:max-w-[74%]', mine ? 'justify-self-end' : 'justify-self-start', first ? 'mt-3' : 'mt-0.5')} title={last ? undefined : jam(m.at)}>
       {mine && first && (
         <p className={cx('mb-1 flex items-center justify-end gap-1 text-[12px] font-semibold', admin ? 'text-brand-ink' : 'text-muted')}>
           {Icon && <Icon size={13} strokeWidth={2.4} aria-hidden />}
