@@ -8,7 +8,7 @@ import { cx } from '@/ui'
 const ORDER: Record<string, string> = { unpaid: 'Belum dibayar', paid: 'Sudah dibayar', packed: 'Dikemas', shipped: 'Dikirim', delivered: 'Sampai', completed: 'Selesai', cancelled: 'Dibatalkan', refund: 'Dana dikembalikan' }
 
 /** Gambar dari server Shopee atau TikTok. Diambil hanya saat terlihat, dan sebagian alamatnya kedaluwarsa. */
-function Picture({ src, alt, className, open }: { src: string; alt: string; className: string; open?: boolean }) {
+export function Picture({ src, alt, className, open }: { src: string; alt: string; className: string; open?: boolean }) {
   const [lost, setLost] = useState(false)
   if (!src || lost)
     return (
@@ -29,9 +29,9 @@ function Picture({ src, alt, className, open }: { src: string; alt: string; clas
 /** Shopee menyediakan versi kecil dari foto produk yang sama. */
 const small = (url: string) => (/susercontent\.com|cf\.shopee\./.test(url) && !/_tn(\.|$)/.test(url) ? `${url}_tn` : url)
 
-function Row({ icon, title, children }: { icon: ReactNode; title: ReactNode; children?: ReactNode }) {
+export function Row({ icon, title, children }: { icon: ReactNode; title: ReactNode; children?: ReactNode }) {
   return (
-    <div className="flex items-start gap-2.5">
+    <div className={cx('flex gap-2.5', !children && 'items-center')}>
       <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-(--softer) text-brand-ink">{icon}</span>
       <div className="min-w-0">
         <p className="font-semibold [overflow-wrap:anywhere]">{title}</p>
@@ -157,10 +157,10 @@ export function noteText(text: string, card: ShopCard | null): string | null {
   if (!card && text.startsWith('[Pesan khusus')) return text.includes('TikTok') ? 'Kartu otomatis TikTok, isinya hanya ada di Seller Center' : 'Kartu Shopee, isinya hanya ada di Seller Centre'
   return null
 }
-export function Note({ children }: { children: ReactNode }) {
+export function Note({ icon: Icon = PackageCheck, children }: { icon?: typeof PackageCheck; children: ReactNode }) {
   return (
     <p className="flex max-w-full items-center gap-1.5 justify-self-center px-3 text-center text-[12.5px] text-muted">
-      <PackageCheck size={14} className="shrink-0" aria-hidden /> {children}
+      <Icon size={14} className="shrink-0" aria-hidden /> {children}
     </p>
   )
 }

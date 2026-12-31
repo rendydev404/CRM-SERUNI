@@ -1,6 +1,6 @@
 //! Layar Chat: percakapan nomor WhatsApp resmi yang dijawab AI ChatGerCep, dan balasan admin.
 //! Isinya disalin dari ChatGerCep: hanya percakapan yang berubah yang diambil.
-use crate::{auth::{Admin, User}, chatgercep::{self as cg, Conversation, Rejected}, config::ChatGercep, customers::like, error::{ApiResult, AppError}, phone, state::AppState};
+use crate::{auth::{Admin, User}, chatgercep::{self as cg, Conversation, Rejected}, config::ChatGercep, customers::like, error::{ApiResult, AppError}, media::{self, WaMedia}, phone, state::AppState};
 use axum::{Json, Router, extract::{Path, Query, State}, http::StatusCode, routing::{get, post, put}};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
@@ -122,6 +122,9 @@ async fn pull(st: &AppState, c: &ChatGercep) -> anyhow::Result<bool> {
     for (r, key, news) in changed.into_iter().rev() {
         store(st, c, &r, &key, news).await?;
     }
+    if any {
+        media::link(&st.db).await?;
+    }
     Ok(any)
 }
 
@@ -158,8 +161,8 @@ async fn store(st: &AppState, c: &ChatGercep, r: &Conversation, key: &str, news:
             .bind(id).bind(ids).bind(found.iter().map(|m| by(&m.peran)).collect::<Vec<_>>()).bind(found.iter().map(|m| m.teks.clone()).collect::<Vec<_>>()).bind(found.iter().map(|m| m.waktu).collect::<Vec<_>>()).execute(&mut *tx).await?;
         merge_echoes(&mut tx, id, seen).await?;
     }
-    // Menurut ChatGerCep balasan admin yang terkirim terakhir adalah "AI" (lihat merge_echoes), jadi yang dipakai catatan di sini.
-    sqlx::query("update chats c set last_by = m.by from (select by from chat_messages where chat_id = $1 order by id desc limit 1) m where c.id = $1 and c.last_by <> m.by").bind(id).execute(&mut *tx).await?;
+    // Reaksi tidak mengubah siapa yang bicara terakhir. Menurut ChatGerCep balasan admin yang terkirim terakhir adalah "AI" (lihat merge_echoes), jadi yang dipakai catatan di sini.
+    sqlx::query("update chats c set last_by = m.by from (select by from chat_messages where chat_id = $1 order by text = '[Reaction]', id desc limit 1) m where c.id = $1 and c.last_by <> m.by").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -195,6 +198,15 @@ struct Bot {
     /// Dipilih saat ChatGerCep belum tersambung: diterapkan begitu tersambung.
     pending: bool,
 }
+/// Dipegang selama sakelarnya dibaca lalu diubah, supaya nilai sesaat di ChatGerCep tidak dianggap pilihan tim (lihat knowledge.rs).
+pub static BOT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub async fn bot_on(db: &sqlx::PgPool) -> sqlx::Result<bool> {
+    Ok(bot(db).await?.on)
+}
+/// `pending`: pilihan ini diterapkan lagi oleh `align` sampai berhasil.
+pub async fn hold_bot(db: &sqlx::PgPool, on: bool, pending: bool) -> sqlx::Result<()> {
+    save_bot(db, Bot { on, pending }, None).await
+}
 async fn bot(db: &sqlx::PgPool) -> sqlx::Result<Bot> {
     Ok(sqlx::query_scalar::<_, Jsonb<Bot>>("select value from settings where key = 'wa_ai'").fetch_optional(db).await?.map_or(Bot { on: true, pending: false }, |b| b.0))
 }
@@ -204,6 +216,7 @@ async fn save_bot(db: &sqlx::PgPool, new: Bot, old: Option<Bot>) -> sqlx::Result
 }
 /// Samakan sakelarnya: pilihan yang tertunda diterapkan, selain itu mengikuti ChatGerCep.
 pub async fn align(st: &AppState, c: &ChatGercep) -> anyhow::Result<()> {
+    let _hold = BOT_LOCK.lock().await;
     let old = bot(&st.db).await?;
     let new = if old.pending {
         cg::set_bot(&st.http, c, old.on).await.map_err(PullError)?;
@@ -218,6 +231,7 @@ pub async fn align(st: &AppState, c: &ChatGercep) -> anyhow::Result<()> {
     Ok(())
 }
 async fn set_bot(Admin(me): Admin, State(st): State<AppState>, Json(input): Json<ChatAiInput>) -> ApiResult<StatusCode> {
+    let _hold = BOT_LOCK.lock().await;
     if let Some(c) = &st.cfg.chat {
         cg::set_bot(&st.http, c, input.on).await?;
     }
@@ -242,6 +256,9 @@ pub async fn worker(st: AppState) {
             tracing::warn!("chat: {problem}");
         }
         // Yang baru tersalin sudah dicarikan statusnya oleh `pull`.
+        if tries == 0 && let Err(e) = media::catch_up(&st).await {
+            tracing::warn!("media WhatsApp: {e:#}");
+        }
         if tries == 0 || tries == TRIES && now != Ok(true) {
             left = crate::outbox::sync(&st).await.unwrap_or_else(|e| {
                 tracing::warn!("status pesan: {e:#}");
@@ -361,6 +378,9 @@ pub struct ChatMessage {
     /// Template, bukan tulisan AI: pesan otomatis dari ERP atau ChatGerCep.
     pub template: bool,
     pub at: DateTime<Utc>,
+    /// Foto, video, suara, atau berkas di pesan ini. `text` tinggal tulisannya.
+    #[sqlx(json(nullable))]
+    pub media: Option<WaMedia>,
 }
 #[derive(Debug, Serialize, sqlx::FromRow, TS)]
 #[ts(export)]
@@ -401,15 +421,19 @@ async fn show(_: User, State(st): State<AppState>, Path(id): Path<i64>, Query(q)
 
 async fn thread(st: &AppState, id: i64, limit: i64) -> ApiResult<ChatThread> {
     let chat: ChatRow = sqlx::query_as(sqlx::AssertSqlSafe(format!("select {}{FROM} where ch.id = $1", columns()))).bind(id).fetch_one(&st.db).await?;
-    let messages = sqlx::query_as::<_, ChatMessage>("select m.id, m.by, m.text, coalesce(m.error, case when o.status = 'failed' then coalesce(o.error, 'Ditolak WhatsApp tanpa keterangan.') end) as error, o.status, coalesce(o.template_id is not null, false) as template, m.at
-        from chat_messages m left join wa_outbox o on o.chat_message_id = m.id where m.chat_id = $1 order by m.id desc limit $2").bind(id).bind(limit + 1).fetch_all(&st.db);
+    let messages = sqlx::query_as::<_, ChatMessage>("select m.id, m.by, m.text, coalesce(m.error, case when o.status = 'failed' then coalesce(o.error, 'Ditolak WhatsApp tanpa keterangan.') end) as error, o.status, coalesce(o.template_id is not null, false) as template, m.at,
+            case when f.message_id is not null then jsonb_build_object('kind', f.kind, 'url', f.url, 'name', f.name) end as media
+        from chat_messages m left join wa_outbox o on o.chat_message_id = m.id left join wa_media f on f.chat_message_id = m.id where m.chat_id = $1 order by m.id desc limit $2").bind(id).bind(limit + 1).fetch_all(&st.db);
     let at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>("select customer_at from chats where id = $1").bind(id).fetch_one(&st.db);
     let customer = sqlx::query_as::<_, ChatCustomer>("select c.id, c.orders_count, c.total_spent, c.last_order_at, (select summary from orders o where o.customer_id = c.id and not o.cancelled order by o.ordered_at desc, o.id desc limit 1) as last_summary from customers c where c.id = $1").bind(chat.customer_id).fetch_optional(&st.db);
-    let sent = sqlx::query_as::<_, ChatMessage>(sqlx::AssertSqlSafe(format!("select -id as id, 'crm' as by, body as text, case when status = 'failed' then error end as error, status, true as template, sent_at as at from wa_messages where customer_id = $1 and {SHOWN}"))).bind(chat.customer_id).fetch_all(&st.db);
+    let sent = sqlx::query_as::<_, ChatMessage>(sqlx::AssertSqlSafe(format!("select -id as id, 'crm' as by, body as text, case when status = 'failed' then error end as error, status, true as template, sent_at as at, null::jsonb as media from wa_messages where customer_id = $1 and {SHOWN}"))).bind(chat.customer_id).fetch_all(&st.db);
     let (mut messages, at, customer, sent, bot) = tokio::try_join!(messages, at, customer, sent, bot(&st.db))?;
     let more = messages.len() as i64 > limit;
     messages.truncate(limit as usize);
     messages.reverse();
+    for m in messages.iter_mut().filter(|m| m.media.is_some()) {
+        m.text = media::caption(&m.text).into();
+    }
     let oldest = messages.first().map(|m| m.at);
     messages.extend(sent.into_iter().filter(|s| !more || oldest.is_some_and(|o| o <= s.at)));
     messages.sort_by_key(|m| m.at);

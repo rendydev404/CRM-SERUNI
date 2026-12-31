@@ -11,8 +11,10 @@ pub mod erp;
 pub mod error;
 pub mod home;
 pub mod imports;
+pub mod knowledge;
 pub mod live;
 pub mod market;
+pub mod media;
 pub mod outbox;
 pub mod period;
 pub mod phone;
@@ -52,7 +54,7 @@ pub fn app(st: AppState) -> Router {
         .layer(set(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(set(header::X_FRAME_OPTIONS, "DENY"))
         .layer(set(header::REFERRER_POLICY, "same-origin"))
-        .layer(set(header::CONTENT_SECURITY_POLICY, "default-src 'self'; img-src 'self' data: https://*.shopee.sg https://*.shopee.co.id https://*.shopeemobile.com https://*.susercontent.com https://*.tokopedia.com https://*.ibyteimg.com https://*.tiktokcdn.com; media-src https://*.susercontent.com https://*.tiktokcdn.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"))
+        .layer(set(header::CONTENT_SECURITY_POLICY, "default-src 'self'; img-src 'self' data: https://*.shopee.sg https://*.shopee.co.id https://*.shopeemobile.com https://*.susercontent.com https://*.tokopedia.com https://*.ibyteimg.com https://*.tiktokcdn.com https://media.sendwia.com; media-src https://media.sendwia.com https://*.susercontent.com https://*.tiktokcdn.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"))
         .layer(CatchPanicLayer::new())
         // Log hanya memuat metode dan jalur, tanpa isi kotak pencarian.
         .layer(TraceLayer::new_for_http().make_span_with(|r: &axum::http::Request<axum::body::Body>| tracing::info_span!("http", m = %r.method(), p = r.uri().path())))

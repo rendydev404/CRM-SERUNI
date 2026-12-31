@@ -17,7 +17,8 @@ import { Button, cx, Empty, ErrorBox, Face, Skeleton, Switch } from '@/ui'
 import { BrandLogo, CHANNEL, type Channel } from '@/ui/brands'
 import { Search } from '@/ui/Search'
 import { Buyer } from './chat/Buyer'
-import { ChatRowLink, ChatRows, ChatRowsLoading, type Line, spent, Talk, Tick, WHO, WriteBox } from './chat/parts'
+import { waNote } from './chat/Media'
+import { ChatRowLink, ChatRows, ChatRowsLoading, type Line, plainLabel, spent, Talk, Tick, WHO, WriteBox } from './chat/parts'
 import { ShopList, ShopThreadView } from './chat/Shop'
 
 /** Dimuat hanya saat aturan sebuah kontak dibuka. */
@@ -36,9 +37,16 @@ export default function Chat() {
       <section aria-label="Daftar chat" data-tour="chat-list" className={cx('flex min-h-0 min-w-0 flex-col lg:border-r', !!s.id && 'max-lg:hidden')}>
         <div className="flex items-center justify-between gap-3 px-5 pt-4">
           <h1 className="text-[21px]">Chat</h1>
-          <Link to={s.ch ? '/chat/ai' : '/chat/kontak'} className="btn btn-sm">
-            {s.ch ? <Sparkles size={15} /> : <ContactRound size={15} />} {s.ch ? 'Pengetahuan AI' : 'Kontak'}
-          </Link>
+          <span className="flex gap-2">
+            {!s.ch && (
+              <Link to="/chat/kontak" className="btn btn-sm">
+                <ContactRound size={15} /> Kontak
+              </Link>
+            )}
+            <Link to="/chat/ai" className="btn btn-sm">
+              <Sparkles size={15} /> Pengetahuan AI
+            </Link>
+          </span>
         </div>
         <nav aria-label="Aplikasi" className="channels mx-4 mt-3.5" style={{ '--at': CHANNELS.indexOf(now) } as CSSProperties}>
           {CHANNELS.map((c) => (
@@ -127,9 +135,10 @@ function WaList() {
                   on={r.id === s.id}
                   name={r.name}
                   at={r.last_at}
-                  who={WHO[r.last_by]}
+                  // Reaksi selalu dari customer, sedangkan last_by tetap yang terakhir bicara.
+                  who={r.snippet === '[Reaction]' ? undefined : WHO[r.last_by]}
                   admin={r.last_by === 'admin'}
-                  text={r.snippet}
+                  text={plainLabel(r.snippet)}
                   waiting={r.waiting}
                   tick={<Tick status={r.last_status} bare />}
                   chip={!r.waiting && d.ai_on && (r.ai_silent || r.ai !== 'on') ? <BotOff size={15} className="shrink-0 text-muted" role="img" aria-label={r.ai_silent ? 'Tanpa AI' : 'AI dijeda'} /> : null}
@@ -189,8 +198,8 @@ function Thread({ id }: { id: number }) {
       </section>
     )
   const c = d.customer
-  const lines: Line[] = d.messages.map((m) => ({ m }))
-  if (reply.isPending) lines.push({ m: { id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, at: new Date(reply.submittedAt).toISOString() }, sending: true })
+  const lines: Line[] = d.messages.map((m) => ({ m, note: waNote(m, d.chat.name) }))
+  if (reply.isPending) lines.push({ m: { id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, media: null, at: new Date(reply.submittedAt).toISOString() }, sending: true })
   return (
     <>
       <section aria-label={`Chat dengan ${d.chat.name}`} data-tour="chat-thread" className="flex min-h-0 min-w-0 flex-col bg-(--strip)">

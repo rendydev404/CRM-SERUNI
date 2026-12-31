@@ -37,7 +37,7 @@ Mengubah tampilan: biarkan server menyala, lalu `pnpm dev` di folder `web` dan b
 
 ## Layar Chat
 
-Percakapan nomor resmi disalin dari mesin ChatGerCep Seruni, dan balasan admin dikirim lewat mesin itu supaya AI-nya berhenti dulu di chat tersebut. Pesan otomatis dari CRM ikut tampil, juga untuk customer yang belum pernah membalas. Halaman Chat > Kontak mengatur siapa yang dibalas AI; aturannya disimpan di ChatGerCep. Sakelar **Balasan AI WhatsApp** di halaman Chat mematikan semua balasan AI nomor itu; pesan otomatis berbayar tidak terpengaruh. Isi `CHATGERCEP_*` di `.env`. Untuk mencobanya dengan percakapan fiktif: `node tools/chat-tiruan.mjs`.
+Percakapan nomor resmi disalin dari mesin ChatGerCep Seruni, dan balasan admin dikirim lewat mesin itu supaya AI-nya berhenti dulu di chat tersebut. Pesan otomatis dari CRM ikut tampil, juga untuk customer yang belum pernah membalas. Halaman Chat > Kontak mengatur siapa yang dibalas AI; aturannya disimpan di ChatGerCep. Sakelar **Balasan AI WhatsApp** di halaman Chat mematikan semua balasan AI nomor itu; pesan otomatis berbayar tidak terpengaruh. Pengetahuannya disalurkan dari sini (`src/knowledge.rs`): produk Shopee beserta harga, diskon, dan stoknya, dan aturan toko di halaman Pengetahuan AI; gaya bahasanya dipelajari ChatGerCep dari balasan admin. Foto, video, dan berkas di chat diambil dari SendWia (`src/media.rs`). Isi `CHATGERCEP_*` di `.env`. Untuk mencobanya dengan percakapan fiktif: `node tools/chat-tiruan.mjs`.
 
 ## Server produksi
 

@@ -155,10 +155,10 @@ async fn settle(tx: &mut sqlx::PgConnection, chat: i64) -> sqlx::Result<()> {
 pub async fn save_items(db: &PgPool, shop: i32, items: &[Item]) -> sqlx::Result<()> {
     let mut renamed = false;
     for i in items {
-        renamed |= sqlx::query_scalar::<_, bool>("insert into shop_products (channel, item_id, shop_id, name, description, price, stock, models, url, active, remote_updated, image) values ('shopee', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-            on conflict (channel, item_id) do update set name = excluded.name, description = excluded.description, price = excluded.price, stock = excluded.stock, models = excluded.models, url = excluded.url, active = excluded.active, remote_updated = excluded.remote_updated, image = excluded.image, synced_at = now()
+        renamed |= sqlx::query_scalar::<_, bool>("insert into shop_products (channel, item_id, shop_id, name, description, price, stock, models, url, active, remote_updated, image, original) values ('shopee', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            on conflict (channel, item_id) do update set name = excluded.name, description = excluded.description, price = excluded.price, stock = excluded.stock, models = excluded.models, url = excluded.url, active = excluded.active, remote_updated = excluded.remote_updated, image = excluded.image, original = excluded.original, synced_at = now()
             returning old.name is distinct from new.name or old.active is distinct from new.active")
-            .bind(&i.id).bind(shop).bind(&i.name).bind(&i.description).bind(i.price).bind(i.stock).bind(Jsonb(&i.models)).bind(&i.url).bind(i.active).bind(i.updated).bind(&i.image).fetch_one(db).await?;
+            .bind(&i.id).bind(shop).bind(&i.name).bind(&i.description).bind(i.price).bind(i.stock).bind(Jsonb(&i.models)).bind(&i.url).bind(i.active).bind(i.updated).bind(&i.image).bind(i.original).fetch_one(db).await?;
     }
     if renamed { forget_twins(db).await } else { Ok(()) }
 }
@@ -234,11 +234,11 @@ async fn forget_twins(db: &PgPool) -> sqlx::Result<()> {
 }
 /// Produk satu toko. Toko TikTok lebih dari satu, dan harga barang yang sama bisa berbeda. Tanpa `shop`: toko dengan produk terbanyak.
 pub async fn catalog(db: &PgPool, channel: &str, shop: Option<i32>) -> sqlx::Result<Vec<Product>> {
-    sqlx::query_as("select item_id, name, description, price, stock, models, url from shop_products where channel = $1 and active and shop_id = coalesce($2, (select shop_id from shop_products where channel = $1 and active group by shop_id order by count(*) desc, shop_id limit 1)) order by name, item_id").bind(channel).bind(shop).fetch_all(db).await
+    sqlx::query_as("select item_id, name, description, price, original, stock, models, url from shop_products where channel = $1 and active and shop_id = coalesce($2, (select shop_id from shop_products where channel = $1 and active group by shop_id order by count(*) desc, shop_id limit 1)) order by name, item_id").bind(channel).bind(shop).fetch_all(db).await
 }
 
 pub async fn notes(db: &PgPool) -> sqlx::Result<Vec<(String, String)>> {
-    sqlx::query_as("select topic, body from ai_notes order by id").fetch_all(db).await
+    sqlx::query_as("select topic, body from ai_notes where scope in ('all', 'shop') order by id").fetch_all(db).await
 }
 
 // ---------------------------------------------------------------------------
@@ -360,7 +360,7 @@ async fn fresh(st: &AppState, c: &Client<'_>, shop: &Shop, ctx: &mut Context, id
         if !i.active {
             ctx.products.retain(|p| p.item_id != i.id);
         } else if let Some(p) = ctx.products.iter_mut().find(|p| p.item_id == i.id) {
-            *p = Product { item_id: i.id, name: i.name, description: i.description, price: i.price, stock: i.stock, models: i.models, url: i.url };
+            *p = Product { item_id: i.id, name: i.name, description: i.description, price: i.price, original: i.original, stock: i.stock, models: i.models, url: i.url };
         }
     }
 }

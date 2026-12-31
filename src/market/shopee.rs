@@ -91,20 +91,24 @@ impl Shopee<'_> {
         let mut out = vec![];
         for b in j["item_list"].as_array().into_iter().flatten() {
             let (item, stock) = (id(&b["item_id"]), |v: &Value| v["stock_info_v2"]["summary_info"]["total_available_stock"].as_i64().unwrap_or(0) as i32);
-            let price = |v: &Value| v["price_info"][0]["current_price"].as_f64().unwrap_or(0.0).round() as i64;
+            let part = |v: &Value, k: &str| v["price_info"][0][k].as_f64().unwrap_or(0.0).round() as i64;
+            let price = |v: &Value| part(v, "current_price");
+            // Harga sebelum diskon. 0 = sedang tidak diskon.
+            let original = |v: &Value| Some(part(v, "original_price")).filter(|o| *o > price(v)).unwrap_or(0);
             let mut models = vec![];
             if b["has_model"] == true {
                 let m = self.call(Method::GET, "/api/v2/product/get_model_list", &[("item_id", item.clone())], None).await?;
                 let label = |x: &Value| x["model_name"].as_str().filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| {
                     x["tier_index"].as_array().into_iter().flatten().enumerate().filter_map(|(i, t)| m["tier_variation"][i]["option_list"][t.as_u64()? as usize]["option"].as_str()).collect::<Vec<_>>().join(", ")
                 });
-                models = m["model"].as_array().into_iter().flatten().map(|x| Model { name: label(x), price: price(x), stock: stock(x) }).collect();
+                models = m["model"].as_array().into_iter().flatten().map(|x| Model { name: label(x), price: price(x), original: original(x), stock: stock(x) }).collect();
             }
             let text = match b["description_info"]["extended_description"]["field_list"].as_array() {
                 Some(f) => f.iter().filter_map(|f| f["text"].as_str()).collect::<Vec<_>>().join("\n"),
                 None => b["description"].as_str().unwrap_or_default().to_string(),
             };
             out.push(Item {
+                original: if models.is_empty() { original(b) } else { models.iter().min_by_key(|m| m.price).map_or(0, |m| m.original) },
                 price: if models.is_empty() { price(b) } else { models.iter().map(|m| m.price).min().unwrap_or(0) },
                 stock: if models.is_empty() { stock(b) } else { models.iter().map(|m| m.stock).sum() },
                 image: b["image"]["image_url_list"][0].as_str().filter(|u| u.starts_with("https://")).unwrap_or_default().into(),
@@ -120,6 +124,9 @@ impl Shopee<'_> {
 pub struct Model {
     pub name: String,
     pub price: i64,
+    /// Harga sebelum diskon. 0 = sedang tidak diskon.
+    #[serde(default)]
+    pub original: i64,
     pub stock: i32,
 }
 #[derive(Debug, Clone)]
@@ -128,6 +135,7 @@ pub struct Item {
     pub name: String,
     pub description: String,
     pub price: i64,
+    pub original: i64,
     pub stock: i32,
     pub models: Vec<Model>,
     pub url: String,

@@ -105,7 +105,10 @@ pub struct Messages {
 }
 
 async fn call<T: DeserializeOwned>(http: &reqwest::Client, cg: &ChatGercep, method: Method, path: &str, body: Option<Value>) -> Result<T, Rejected> {
-    let mut r = http.request(method, format!("{}/api/v1{path}", cg.base)).bearer_auth(&cg.key).timeout(Duration::from_secs(10));
+    call_for(http, cg, method, path, body, Duration::from_secs(10)).await
+}
+async fn call_for<T: DeserializeOwned>(http: &reqwest::Client, cg: &ChatGercep, method: Method, path: &str, body: Option<Value>, limit: Duration) -> Result<T, Rejected> {
+    let mut r = http.request(method, format!("{}/api/v1{path}", cg.base)).bearer_auth(&cg.key).timeout(limit);
     if let Some(b) = body {
         r = r.json(&b);
     }
@@ -151,6 +154,40 @@ pub async fn bot(http: &reqwest::Client, cg: &ChatGercep) -> Result<bool, Reject
 }
 pub async fn set_bot(http: &reqwest::Client, cg: &ChatGercep, on: bool) -> Result<(), Rejected> {
     call::<Value>(http, cg, Method::PATCH, &format!("/nomor/{}", cg.number), Some(json!({"bot_aktif": on}))).await.map(|_| ())
+}
+
+/// Id dokumen pengetahuan yang ada di nomor ini.
+pub async fn documents(http: &reqwest::Client, cg: &ChatGercep) -> Result<Vec<String>, Rejected> {
+    let j: Value = call(http, cg, Method::GET, &format!("/nomor/{}/knowledge", cg.number), None).await?;
+    Ok(j["data"].as_array().into_iter().flatten().filter_map(|d| d["id"].as_str().map(String::from)).collect())
+}
+/// Hasilnya id dokumennya.
+pub async fn add_document(http: &reqwest::Client, cg: &ChatGercep, title: &str, text: &str) -> Result<String, Rejected> {
+    let title: String = title.chars().take(120).collect();
+    let j: Value = call(http, cg, Method::POST, &format!("/nomor/{}/knowledge", cg.number), Some(json!({"judul": title, "teks": text}))).await?;
+    j["id"].as_str().map(String::from).ok_or_else(|| Rejected::new("shape", Some("jawabannya tidak dikenali.")))
+}
+/// Yang sudah tidak ada dianggap terhapus.
+pub async fn delete_document(http: &reqwest::Client, cg: &ChatGercep, id: &str) -> Result<(), Rejected> {
+    match call::<Value>(http, cg, Method::DELETE, &format!("/nomor/{}/knowledge/{id}", cg.number), None).await {
+        Err(e) if e.code != "tidak_ditemukan" => Err(e),
+        _ => Ok(()),
+    }
+}
+/// Peran dan batas AI di nomor ini.
+pub async fn set_instructions(http: &reqwest::Client, cg: &ChatGercep, text: &str) -> Result<(), Rejected> {
+    call::<Value>(http, cg, Method::PATCH, &format!("/nomor/{}/bot", cg.number), Some(json!({"instruksi": text, "belajar": true}))).await.map(|_| ())
+}
+/// Jumlah jawaban admin yang sudah dipelajari AI dari chat di nomor ini.
+pub async fn learned(http: &reqwest::Client, cg: &ChatGercep) -> Result<i64, Rejected> {
+    let j: Value = call(http, cg, Method::GET, &format!("/nomor/{}/pelajaran", cg.number), None).await?;
+    Ok(j["total"].as_i64().unwrap_or_default())
+}
+/// Jawaban AI untuk satu pertanyaan, lewat jalur yang sama dengan chat sungguhan. Tidak ada yang terkirim.
+pub async fn ask(http: &reqwest::Client, cg: &ChatGercep, question: &str, session: &str) -> Result<(String, i64), Rejected> {
+    let body = json!({"nomor_id": cg.number, "pertanyaan": question, "id_sesi": session});
+    let j: Value = call_for(http, cg, Method::POST, "/ai/jawab", Some(body), Duration::from_secs(90)).await?;
+    Ok((j["jawaban"].as_str().unwrap_or_default().to_string(), j["ms"].as_i64().unwrap_or_default()))
 }
 
 pub async fn contacts(http: &reqwest::Client, cg: &ChatGercep, find: &str, rule: &str, from: i64, count: i64) -> Result<Contacts, Rejected> {

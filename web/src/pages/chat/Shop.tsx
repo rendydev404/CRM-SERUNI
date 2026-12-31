@@ -129,9 +129,9 @@ export function ShopThreadView({ id, every }: { id: number; every: number }) {
     const note = noteText(m.text, m.card)
     // Kartu otomatis yang beruntun cukup disebut sekali.
     if (note && prev && isoDate(prev.at) === isoDate(m.at) && noteText(prev.text, prev.card) === note) return []
-    return [{ m: { ...m, error: null, status: null, template: false }, body: m.card ? cardBody(m.card, m.seen) : undefined, note: note ? <Note>{note}</Note> : undefined }]
+    return [{ m: { ...m, error: null, status: null, template: false, media: null }, body: m.card ? cardBody(m.card, m.seen) : undefined, note: note ? <Note>{note}</Note> : undefined }]
   })
-  if (reply.isPending) lines.push({ m: { id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, at: new Date(reply.submittedAt).toISOString() }, sending: true })
+  if (reply.isPending) lines.push({ m: { id: 0, by: 'admin', text: reply.variables, error: null, status: null, template: false, media: null, at: new Date(reply.submittedAt).toISOString() }, sending: true })
   return (
     <>
       <section aria-label={`Chat dengan ${d.chat.name}`} className="flex min-h-0 min-w-0 flex-col bg-(--strip)">

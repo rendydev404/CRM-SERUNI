@@ -211,6 +211,8 @@ pub struct AiNote {
     pub id: i64,
     pub topic: String,
     pub body: String,
+    /// "all" | "shop" (Shopee dan TikTok) | "wa"
+    pub scope: String,
     pub updated_at: DateTime<Utc>,
 }
 #[derive(Debug, Serialize, sqlx::FromRow, TS)]
@@ -239,19 +241,36 @@ pub struct AiKnowledge {
     /// Kunci 9Router sudah dipasang di server.
     pub ready: bool,
     pub channels: Vec<AiChannel>,
+    pub wa: AiWhatsapp,
     pub notes: Vec<AiNote>,
+}
+/// Pengetahuan yang disalurkan ke ChatGerCep.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct AiWhatsapp {
+    /// Kunci ChatGerCep sudah dipasang di server.
+    pub connected: bool,
+    pub on: bool,
+    pub products: i64,
+    pub notes: i64,
+    /// Jawaban admin yang sudah dipelajari.
+    pub learned: i64,
+    pub synced_at: Option<DateTime<Utc>>,
+    pub problem: Option<String>,
 }
 async fn knowledge(_: User, State(st): State<AppState>) -> ApiResult<Json<AiKnowledge>> {
     let channels = sqlx::query_as::<_, AiChannel>("select k.channel, coalesce((select value ->> k.channel from settings where key = 'shop_ai'), 'off') as mode, p.*, r.* from (values (1, 'shopee'), (2, 'tiktok')) k (n, channel)
         cross join lateral (select count(*) as products, count(*) filter (where description = '') as no_description, count(*) filter (where stock <= 0) as sold_out, max(synced_at) as synced_at from shop_products where channel = k.channel and active) p
         cross join lateral (select count(*) filter (where a.action = 'sent') as sent, count(*) filter (where a.action = 'draft') as drafts, count(*) filter (where a.action = 'handoff') as handoffs from ai_replies a join shop_chats c on c.id = a.chat_id where c.channel = k.channel and a.created_at > now() - interval '7 days') r
         order by k.n").fetch_all(&st.db);
-    let notes = sqlx::query_as::<_, AiNote>("select id, topic, body, updated_at from ai_notes order by id").fetch_all(&st.db);
-    let (mut channels, notes) = tokio::try_join!(channels, notes)?;
+    let notes = sqlx::query_as::<_, AiNote>("select id, topic, body, scope, updated_at from ai_notes order by scope = 'wa' desc, id").fetch_all(&st.db);
+    let sent = sqlx::query_as::<_, (i64, i64)>("select count(*) filter (where key like 'produk:%'), count(*) filter (where key like 'aturan:%') from wa_knowledge").fetch_one(&st.db);
+    let (mut channels, notes, sent, wa, on) = tokio::try_join!(channels, notes, sent, crate::knowledge::state(&st.db), crate::chat::bot_on(&st.db))?;
+    let wa = AiWhatsapp { connected: st.cfg.chat.is_some(), on, products: sent.0, notes: sent.1, learned: wa.learned, synced_at: wa.at, problem: wa.error };
     for c in &mut channels {
         (c.connected, c.problem) = status(&st, &c.channel);
     }
-    Ok(Json(AiKnowledge { ready: st.cfg.ai.is_some(), channels, notes }))
+    Ok(Json(AiKnowledge { ready: st.cfg.ai.is_some(), channels, wa, notes }))
 }
 
 #[derive(Debug, Deserialize, TS)]
@@ -280,32 +299,37 @@ async fn set_mode(Admin(me): Admin, State(st): State<AppState>, Json(input): Jso
 pub struct AiNoteInput {
     pub topic: String,
     pub body: String,
+    pub scope: String,
 }
 impl AiNoteInput {
-    fn clean(self) -> ApiResult<(String, String)> {
+    fn clean(self) -> ApiResult<(String, String, String)> {
         let (topic, body) = (self.topic.trim().to_string(), self.body.trim().to_string());
         let mut f = Fields::default();
         f.check((2..=80).contains(&topic.chars().count()), "topic", "Isi judul, 2 sampai 80 huruf.");
         f.check((5..=3000).contains(&body.chars().count()), "body", "Isi catatan, 5 sampai 3.000 huruf.");
+        f.check(["all", "shop", "wa"].contains(&self.scope.as_str()), "scope", "Pilih berlaku di mana.");
         f.done()?;
-        Ok((topic, body))
+        Ok((topic, body, self.scope))
     }
 }
 fn taken(e: sqlx::Error) -> AppError {
     if e.as_database_error().is_some_and(|d| d.is_unique_violation()) { AppError::field("topic", "Judul ini sudah dipakai catatan lain.") } else { e.into() }
 }
 async fn add_note(_: Admin, State(st): State<AppState>, Json(input): Json<AiNoteInput>) -> ApiResult<StatusCode> {
-    let (topic, body) = input.clean()?;
-    sqlx::query("insert into ai_notes (topic, body) values ($1, $2)").bind(topic).bind(body).execute(&st.db).await.map_err(taken)?;
+    let (topic, body, scope) = input.clean()?;
+    sqlx::query("insert into ai_notes (topic, body, scope) values ($1, $2, $3)").bind(topic).bind(body).bind(scope).execute(&st.db).await.map_err(taken)?;
+    st.knowledge_wake.notify_one();
     Ok(StatusCode::CREATED)
 }
 async fn edit_note(_: Admin, State(st): State<AppState>, Path(id): Path<i64>, Json(input): Json<AiNoteInput>) -> ApiResult<StatusCode> {
-    let (topic, body) = input.clean()?;
-    let done = sqlx::query("update ai_notes set topic = $2, body = $3, updated_at = now() where id = $1").bind(id).bind(topic).bind(body).execute(&st.db).await.map_err(taken)?;
+    let (topic, body, scope) = input.clean()?;
+    let done = sqlx::query("update ai_notes set topic = $2, body = $3, scope = $4, updated_at = now() where id = $1").bind(id).bind(topic).bind(body).bind(scope).execute(&st.db).await.map_err(taken)?;
+    st.knowledge_wake.notify_one();
     if done.rows_affected() == 0 { Err(AppError::NotFound) } else { Ok(StatusCode::NO_CONTENT) }
 }
 async fn drop_note(_: Admin, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     sqlx::query("delete from ai_notes where id = $1").bind(id).execute(&st.db).await?;
+    st.knowledge_wake.notify_one();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -326,11 +350,18 @@ pub struct AiTestResult {
     pub ms: i32,
 }
 /// Coba tanya: jalurnya sama dengan chat sungguhan, tetapi tidak ada yang dikirim atau dicatat.
-async fn try_out(_: User, State(st): State<AppState>, Json(input): Json<AiTestInput>) -> ApiResult<Json<AiTestResult>> {
-    let (channel, question) = (known(&input.channel)?, input.question.trim());
+async fn try_out(User(me): User, State(st): State<AppState>, Json(input): Json<AiTestInput>) -> ApiResult<Json<AiTestResult>> {
+    let question = input.question.trim();
     if !(2..=1000).contains(&question.chars().count()) {
         return Err(AppError::field("question", "Tulis pertanyaannya, 2 sampai 1.000 huruf."));
     }
+    if input.channel == "whatsapp" {
+        let c = crate::chat::client(&st)?;
+        // Sesi baru tiap pertanyaan: jawabannya tidak terpengaruh percobaan sebelumnya.
+        let (text, ms) = crate::chatgercep::ask(&st.http, c, question, &format!("coba-{}-{}", me.id, Utc::now().timestamp_millis())).await?;
+        return Ok(Json(AiTestResult { outcome: if text.is_empty() { "ignore" } else { "reply" }.into(), text, products: vec![], ms: ms as i32 }));
+    }
+    let channel = known(&input.channel)?;
     let ai = st.cfg.ai.as_ref().ok_or_else(|| AppError::conflict("Kunci 9Router belum dipasang di server."))?;
     let c = Context {
         question: question.into(), products: sync::catalog(&st.db, channel, None).await?, notes: sync::notes(&st.db).await?,

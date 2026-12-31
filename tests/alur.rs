@@ -1126,3 +1126,153 @@ async fn chat_baru_dikabari_lewat_webhook(pool: PgPool) {
     assert_eq!(k.next().await, None);
     worker.abort();
 }
+
+/// Foto dan berkas WhatsApp: terpasang di pesan yang benar, dari webhook maupun dari daftar yang dikejar belakangan.
+#[sqlx::test]
+async fn media_whatsapp_terpasang_di_pesannya(pool: PgPool) {
+    use crm::media;
+    let now = chrono::Utc::now();
+    let t = |s: i64| (now - chrono::Duration::seconds(s)).to_rfc3339();
+    let row = |id: i64, from: &str, kind: &str, text: &str, file: &str, s: i64| json!({"id": format!("in_{id}"), "account_id": "acc", "from": from, "type": kind, "text": text, "message_id": format!("w{id}"), "received_at": t(s),
+        "media_url": if file.is_empty() { Value::Null } else { json!(format!("https://media.sendwia.com/{file}")) }});
+    // Terbaru dulu, dua per halaman. Nomor lain di akun SendWia yang sama tidak ikut.
+    let rows = Arc::new(Mutex::new(vec![row(9, "6281200000001", "text", "sudah ya", "", 80), row(8, "6281200000001", "image", "", "b.jpg", 101), row(7, "6281200000001", "image", "", "a.jpg", 101),
+        row(6, "6281200000001", "video", "ini videonya", "v.mp4", 200), json!({"id": "in_5", "account_id": "lain", "from": "6281200000001", "type": "image", "message_id": "x", "received_at": t(300), "media_url": "https://media.sendwia.com/x.jpg"}), row(1, "6281200000001", "image", "", "lama.jpg", 90_000)]));
+    let pages = Arc::new(Mutex::new(0));
+    let (r1, p1) = (rows.clone(), pages.clone());
+    let list = move |Query(q): Query<std::collections::HashMap<String, String>>| async move {
+        *p1.lock().unwrap() += 1;
+        let from: usize = q.get("cursor").map_or(0, |c| c.parse().unwrap());
+        let r = r1.lock().unwrap();
+        Json(json!({"data": r.iter().skip(from).take(2).collect::<Vec<_>>(), "has_more": r.len() > from + 2, "next_cursor": (r.len() > from + 2).then(|| (from + 2).to_string())}))
+    };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, Router::new().route("/api/v2/messages/inbound", get(list))).await.unwrap() });
+    let u = Uji::new(pool, Config { wa: Some(SendWia { base, key: "k".into(), account: Account::new(Some("acc".into())), live: true }), ..Config::for_test() }).await;
+    let db = &u.st.db;
+    // Belum ada chat: tidak ada yang dikejar.
+    media::catch_up(&u.st).await.unwrap();
+    assert_eq!(*pages.lock().unwrap(), 0);
+    sqlx::query("insert into chats (phone_key, phone, remote_id, last_by, last_at) values ('81200000001', '6281200000001', 1, 'customer', now()), ('81200000002', '6281200000002', 2, 'customer', now())").execute(db).await.unwrap();
+    let say = async |id: i64, chat: &str, by: &str, text: &str, s: i32| { sqlx::query("insert into chat_messages (id, chat_id, by, text, at) select $1, id, $3, $4, now() - make_interval(secs => $5) from chats where phone_key = $2").bind(id).bind(chat).bind(by).bind(text).bind(f64::from(s)).execute(db).await.unwrap(); };
+    for (id, by, text, s) in [(1, "customer", "ini videonya\n[Video]", 200), (2, "ai", "sebentar ya", 150), (3, "customer", "[Foto]", 100), (4, "customer", "[Foto]", 100), (5, "customer", "sudah ya", 80), (6, "admin", "[Lampiran media]", 40)] {
+        say(id, "81200000001", by, text, s).await;
+    }
+    media::catch_up(&u.st).await.unwrap();
+    assert_eq!(*pages.lock().unwrap(), 3);
+    let shown = async || u.get("/chats/1").await["messages"].as_array().unwrap().iter().map(|m| format!("{}|{}|{}", m["text"].as_str().unwrap(), m["media"]["kind"].as_str().unwrap_or("-"), m["media"]["url"].as_str().unwrap_or("-").trim_start_matches("https://media.sendwia.com/"))).collect::<Vec<_>>();
+    assert_eq!(shown().await, ["ini videonya|video|v.mp4", "sebentar ya|-|-", "|photo|a.jpg", "|photo|b.jpg", "sudah ya|-|-", "[Lampiran media]|-|-"]);
+    // Tidak ada yang baru: cukup satu halaman.
+    media::catch_up(&u.st).await.unwrap();
+    assert_eq!(*pages.lock().unwrap(), 4);
+
+    // Suara dari HP admin lewat webhook, juga bila kabarnya datang sebelum pesannya tersalin. Kabar yang sama dua kali tidak dobel.
+    let voice = json!({"account_id": "acc", "to": "6281200000001", "type": "audio", "message_id": "o1", "media_url": "https://media.sendwia.com/s.ogg", "sent_at": t(40)});
+    for _ in 0..2 { media::note(&u.st, &voice, true).await.unwrap(); }
+    assert_eq!(shown().await[5], "|audio|s.ogg");
+    media::note(&u.st, &json!({"account_id": "acc", "from": "6281200000002", "type": "document", "text": "", "message_id": "d1", "media_filename": "nota.pdf", "media_url": "https://media.sendwia.com/n.pdf", "received_at": t(10)}), false).await.unwrap();
+    assert!(!media::link(db).await.unwrap());
+    say(20, "81200000002", "customer", "[Dokumen]", 9).await;
+    assert!(media::link(db).await.unwrap());
+    // Reaksi memakai jalur yang sama.
+    media::note(&u.st, &json!({"account_id": "acc", "from": "6281200000001", "type": "reaction", "reaction": {"emoji": "❤️"}, "message_id": "r1", "received_at": t(5)}), false).await.unwrap();
+    say(21, "81200000001", "customer", "[Reaction]", 5).await;
+    assert!(media::link(db).await.unwrap());
+    assert_eq!(u.get("/chats/1").await["messages"][6]["media"], json!({"kind": "reaction", "url": "", "name": "❤️"}));
+    assert_eq!(u.get("/chats/2").await["messages"][0]["media"], json!({"kind": "file", "url": "https://media.sendwia.com/n.pdf", "name": "nota.pdf"}));
+}
+
+#[derive(Default)]
+struct Otak {
+    on: bool,
+    role: String,
+    docs: std::collections::BTreeMap<i64, (String, String)>,
+    next: i64,
+    /// Yang terjadi, berurutan.
+    log: Vec<String>,
+}
+/// Pengetahuan WhatsApp mengikuti produk dan aturan, dan tidak pernah menyalakan balasan AI dengan sendirinya.
+#[sqlx::test]
+async fn pengetahuan_whatsapp_mengikuti_toko(pool: PgPool) {
+    use crm::knowledge;
+    type O = Arc<Mutex<Otak>>;
+    let otak: O = Arc::default();
+    let shape = |o: &Otak| json!({"bot_aktif": o.on});
+    let list = |State(o): State<O>| async move { Json(json!({"data": o.lock().unwrap().docs.iter().map(|(id, d)| json!({"id": id.to_string(), "judul": d.0})).collect::<Vec<_>>()})) };
+    // Seperti aslinya: dokumen pertama menyalakan balasan otomatis.
+    let add = |State(o): State<O>, Json(b): Json<Value>| async move {
+        let mut o = o.lock().unwrap();
+        if o.docs.is_empty() { o.on = true; }
+        o.next += 1;
+        let (id, title) = (o.next, b["judul"].as_str().unwrap().to_string());
+        o.docs.insert(id, (title.clone(), b["teks"].as_str().unwrap().into()));
+        o.log.push(format!("+{title}"));
+        (StatusCode::CREATED, Json(json!({"id": id.to_string()})))
+    };
+    let drop = |State(o): State<O>, Path(id): Path<i64>| async move {
+        let mut o = o.lock().unwrap();
+        match o.docs.remove(&id) {
+            Some(d) => { o.log.push(format!("-{}", d.0)); (StatusCode::OK, Json(json!({"ok": true}))) }
+            None => (StatusCode::NOT_FOUND, Json(json!({"galat": {"kode": "tidak_ditemukan", "pesan": "Tidak ada."}}))),
+        }
+    };
+    let role = |State(o): State<O>, Json(b): Json<Value>| async move { let mut o = o.lock().unwrap(); o.role = b["instruksi"].as_str().unwrap().into(); o.log.push("instruksi".into()); Json(json!({})) };
+    let ask = |State(o): State<O>, Json(b): Json<Value>| async move { assert_eq!(b["nomor_id"], "3"); Json(json!({"jawaban": format!("{} dokumen", o.lock().unwrap().docs.len()), "ms": 7})) };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let r = Router::new().route("/api/v1/nomor/3/knowledge", get(list).post(add)).route("/api/v1/nomor/3/knowledge/{id}", axum::routing::delete(drop)).route("/api/v1/nomor/3/bot", axum::routing::patch(role)).route("/api/v1/ai/jawab", post(ask))
+        .route("/api/v1/nomor/3", get(move |State(o): State<O>| async move { Json(shape(&o.lock().unwrap())) }).patch(move |State(o): State<O>, Json(b): Json<Value>| async move { let mut o = o.lock().unwrap(); o.on = b["bot_aktif"].as_bool().unwrap(); Json(shape(&o)) })).with_state(otak.clone());
+    tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+    let c = ChatGercep { base, key: "k".into(), number: "3".into() };
+    let u = Uji::new(pool, Config { chat: Some(c.clone()), ..Config::for_test() }).await;
+    let db = &u.st.db;
+    let run = async |q: &'static str| { sqlx::raw_sql(q).execute(db).await.unwrap(); };
+    run("delete from ai_notes; insert into ai_notes (topic, body, scope) values ('Bumil', 'boleh ya bunda', 'all'), ('Stok', 'bisa checkout', 'shop'), ('Undian', 'order lewat WhatsApp', 'wa');
+        insert into shop_products (channel, item_id, shop_id, name, description, price, original, stock, models) values ('shopee', '1', 1, 'Seruni - Day Cream', 'BPOM NA1', 50000, 80000, 5, '[{\"name\": \"10 g\", \"price\": 50000, \"stock\": 5}]'), ('shopee', '2', 1, 'Seruni - Toner', 'BPOM NA2', 40000, 0, 5, '[]'), ('tiktok', '9', 2, 'Seruni - Lain', '', 1, 0, 1, '[]')").await;
+    // Tim mematikan AI lebih dulu.
+    assert_eq!(send(&u.app, "PUT", "/chat-ai", &u.cookie, Some(json!({"on": false}))).await.0, StatusCode::NO_CONTENT);
+    let log = || std::mem::take(&mut otak.lock().unwrap().log);
+    let on = async || (otak.lock().unwrap().on, u.get("/chats").await["ai_on"].as_bool().unwrap());
+
+    assert_eq!(knowledge::sync(&u.st, &c).await.unwrap(), 5);
+    assert_eq!(log(), ["instruksi", "+Aturan toko: Undian", "+Aturan toko: Bumil", "+Daftar semua produk Seruni dan harganya", "+Seruni - Day Cream", "+Seruni - Toner"]);
+    assert_eq!(on().await, (false, false), "AI tetap mati walau pengetahuannya terisi");
+    crm::chat::align(&u.st, &c).await.unwrap();
+    assert_eq!(on().await, (false, false));
+    let text = |title: &str| otak.lock().unwrap().docs.values().find(|d| d.0 == title).unwrap().1.clone();
+    assert_eq!(text("Aturan toko: Bumil"), "Bumil: boleh ya kak");
+    assert!(text("Seruni - Day Cream").contains("Rp50.000 (diskon 37% dari Rp80.000), ready"));
+
+    // Tidak ada yang berubah: tidak ada yang dikirim. Diskon berganti: hanya produk itu dan daftarnya, yang lama dihapus belakangan.
+    assert_eq!(knowledge::sync(&u.st, &c).await.unwrap(), 0);
+    run("update shop_products set price = 45000, stock = 3 where item_id = '1'").await;
+    assert_eq!(knowledge::sync(&u.st, &c).await.unwrap(), 2);
+    assert_eq!(log(), ["+Daftar semua produk Seruni dan harganya", "-Daftar semua produk Seruni dan harganya", "+Seruni - Day Cream", "-Seruni - Day Cream"]);
+    assert!(text("Seruni - Day Cream").contains("Rp45.000 (diskon 43% dari Rp80.000)"));
+
+    // Aturan diubah lewat layar, dan dipindah hanya untuk toko online.
+    let id = u.get("/ai").await["notes"][1]["id"].as_i64().unwrap();
+    assert_eq!(u.call("PUT", &format!("/ai/notes/{id}"), json!({"topic": "Bumil", "body": "boleh ya bunda", "scope": "shop"})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(u.call("PUT", &format!("/ai/notes/{id}"), json!({"topic": "Bumil", "body": "boleh ya bunda", "scope": "x"})).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    knowledge::sync(&u.st, &c).await.unwrap();
+    assert_eq!(log(), ["-Aturan toko: Bumil"]);
+    // Dihapus dari ChatGerCep: dikirim lagi. Produk mendadak kosong semua: dianggap gangguan.
+    otak.lock().unwrap().docs.retain(|_, d| d.0 != "Seruni - Toner");
+    assert_eq!(knowledge::sync(&u.st, &c).await.unwrap(), 1);
+    run("update shop_products set active = false").await;
+    assert_eq!(knowledge::sync(&u.st, &c).await.unwrap(), 0);
+    assert_eq!(log(), ["+Seruni - Toner"]);
+    run("update shop_products set active = item_id <> '2'").await;
+    knowledge::sync(&u.st, &c).await.unwrap();
+    assert_eq!(log().last().unwrap(), "-Seruni - Toner");
+
+    // AI menyala atas pilihan tim: pengisian ulang dari nol tidak mematikannya.
+    send(&u.app, "PUT", "/chat-ai", &u.cookie, Some(json!({"on": true}))).await;
+    otak.lock().unwrap().docs.clear();
+    knowledge::sync(&u.st, &c).await.unwrap();
+    assert_eq!(on().await, (true, true));
+    let wa = u.get("/ai").await["wa"].clone();
+    assert_eq!((wa["connected"].as_bool(), wa["products"].as_i64(), wa["notes"].as_i64()), (Some(true), Some(1), Some(1)));
+    assert_eq!(u.call("POST", "/ai/test", json!({"channel": "whatsapp", "question": "ada berapa?"})).await.1["text"], "3 dokumen");
+}

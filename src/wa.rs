@@ -504,8 +504,11 @@ async fn webhook(State(st): State<AppState>, headers: HeaderMap, body: Bytes) ->
                 }
             }
         }
-        // Isinya tetap diambil dari ChatGerCep, supaya sama persis dengan yang dibaca AI. Kabar ini hanya membangunkan penyalinnya.
-        "message.received" | "message.sent_from_phone" | "message.sent_by_agent" => st.chat_wake.notify_one(),
+        // Tulisannya tetap diambil dari ChatGerCep, supaya sama persis dengan yang dibaca AI. Dari kabar ini hanya medianya yang disimpan.
+        "message.received" | "message.sent_from_phone" | "message.sent_by_agent" => {
+            crate::media::note(&st, d, kind != "message.received").await?;
+            st.chat_wake.notify_one();
+        }
         "contact.opted_out" => {
             if let Some(key) = d["phone"].as_str().and_then(phone::key) {
                 sqlx::query("update customers set opted_out = true where phone_key = $1").bind(key).execute(&st.db).await?;

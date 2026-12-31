@@ -5,6 +5,7 @@ import type { ChatCustomer } from '@/api/types/ChatCustomer'
 import type { ChatMessage } from '@/api/types/ChatMessage'
 import { angka, isoDate, jam, rp, tgl, tglPendek, today } from '@/lib/format'
 import { Button, cx, Face } from '@/ui'
+import { mediaBody } from './Media'
 
 export const WHO: Record<string, string> = { ai: 'AI', admin: 'Admin', crm: 'Pesan otomatis', system: 'Balasan bawaan toko' }
 export const LABEL: Record<string, string> = { ai: 'AI ChatGerCep', admin: 'Admin', crm: 'Pesan otomatis dari CRM', system: 'Balasan bawaan aplikasi' }
@@ -134,7 +135,7 @@ function Bubble({ m, sending, ai, body, first, last }: Line & { ai?: string; fir
         </p>
       )}
       <div data-last={last || undefined} className={cx('bubble', mine ? 'bubble-mine' : 'bubble-buyer', admin ? 'by-admin' : mine && (m.by === 'system' ? 'bubble-system' : 'bubble-ai'), sending && 'opacity-60')}>
-        {body ?? <p className="whitespace-pre-line [overflow-wrap:anywhere]">{linked(m.text)}</p>}
+        {body ?? (m.media ? mediaBody(m.media, m.text, words) : words(m.text))}
       </div>
       {(last || m.status === 'failed') && (
         <p className={cx('num mt-1 flex items-center gap-2 px-1 text-[11.5px] text-muted', mine && 'justify-end')}>
@@ -146,6 +147,23 @@ function Bubble({ m, sending, ai, body, first, last }: Line & { ai?: string; fir
     </div>
   )
 }
+/** Yang dikutip saat pembeli membalas pesan tertentu, dicatat ChatGerCep di baris pertama: ↩ "…". */
+const words = (text: string): ReactNode => {
+  // Labelnya saja, tanpa berkas: SendWia tidak memberikannya.
+  if (text === '[Order]') return mediaBody({ kind: 'order', url: '', name: '' }, '', words)
+  if (/^\[(Foto|Video|Audio|Dokumen|Stiker|Lokasi|Kontak|Lampiran media)\]$/.test(text)) return <p className="text-[13.5px] text-muted italic">{plainLabel(text)}, berkasnya tidak tersedia</p>
+  const quote = /^↩ "([\s\S]*?)"(?:\n|$)/.exec(text)
+  const rest = quote ? text.slice(quote[0].length) : text
+  return (
+    <>
+      {quote && <p className="mb-1.5 line-clamp-3 border-l-2 border-brand pl-2.5 text-[13px] whitespace-pre-line text-muted [overflow-wrap:anywhere]">{plainLabel(quote[1]!)}</p>}
+      {rest && <p className="whitespace-pre-line [overflow-wrap:anywhere]">{linked(plainLabel(rest))}</p>}
+    </>
+  )
+}
+/** Label media dari ChatGerCep tanpa kurungnya, untuk daftar chat dan media yang berkasnya tidak ada. */
+export const plainLabel = (text: string) => text.replace(/^\[Order\]$/, 'Pesanan dari katalog WhatsApp').replace(/\[(Foto|Video|Audio|Dokumen|Stiker|Lokasi|Kontak|Lampiran media)\]/g, '$1').replace(/^\[Edit\]$/, 'Mengedit pesannya').replace(/^\[Reaction\]$/, 'Memberi reaksi').trim()
+
 /** Alamat web di dalam pesan bisa dibuka. Tanda baca di ujungnya bukan bagian dari alamat. */
 const linked = (text: string): ReactNode[] =>
   text.split(/(https?:\/\/[^\s<>"]+[^\s<>".,!?;:)\]])/g).map((t, i) =>

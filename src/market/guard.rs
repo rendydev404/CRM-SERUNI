@@ -13,6 +13,9 @@ pub struct Product {
     pub name: String,
     pub description: String,
     pub price: i64,
+    /// Harga sebelum diskon. 0 = sedang tidak diskon.
+    #[sqlx(default)]
+    pub original: i64,
     pub stock: i32,
     #[sqlx(json)]
     pub models: Vec<Model>,

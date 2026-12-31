@@ -227,7 +227,7 @@ async fn ai_gangguan_tidak_dicecar(pool: PgPool) {
 #[sqlx::test]
 async fn deskripsi_tiktok_mengikuti_shopee(pool: PgPool) {
     use crm::market::{shopee::Item, sync::{describe, save_items}};
-    let item = |id: &str, name: &str, description: &str| Item { id: id.into(), name: name.into(), description: description.into(), price: 1, stock: 1, models: vec![], url: String::new(), image: String::new(), active: true, updated: 1 };
+    let item = |id: &str, name: &str, description: &str| Item { id: id.into(), name: name.into(), description: description.into(), original: 0, price: 1, stock: 1, models: vec![], url: String::new(), image: String::new(), active: true, updated: 1 };
     async fn tiktok(pool: &PgPool) -> (Option<String>, String) {
         describe(&mut *pool.acquire().await.unwrap()).await.unwrap();
         sqlx::query_as("select twin, description from shop_products where channel = 'tiktok'").fetch_one(pool).await.unwrap()
